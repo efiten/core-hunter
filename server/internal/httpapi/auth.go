@@ -359,6 +359,22 @@ func newResetToken() (raw, hash string, err error) {
 	return raw, auth.HashToken(raw), nil
 }
 
+const (
+	resetTokenLife = 2 * time.Hour
+	// resetMailEvery: an address is not verified at registration, so this is
+	// what bounds the mail someone else can have sent to it.
+	resetMailEvery = 15 * time.Minute
+)
+
+// newResetMailToken stores the token for one reset mail to this address, and
+// reports false when the address had its mail recently.
+func (h *AuthAPI) newResetMailToken(hash string, userID int64, email string, now time.Time) bool {
+	stored, err := h.Store.CreateMailToken(hash, userID, "reset", email,
+		now.Add(resetTokenLife).UTC().Format(time.RFC3339),
+		now.Add(resetTokenLife-resetMailEvery).UTC().Format(time.RFC3339))
+	return err == nil && stored
+}
+
 func (h *AuthAPI) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	if !h.Limiter.Allow(limitKey(r), time.Now()) {
 		writeErr(w, 429, "rate_limited")
@@ -375,12 +391,13 @@ func (h *AuthAPI) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if u != nil && u.Email != "" && h.Mailer != nil {
 		raw, hash, err := newResetToken()
-		if err == nil {
-			exp := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-			if h.Store.CreateToken(hash, u.ID, "reset", exp) == nil {
-				h.Mailer.SendReset(u.Email, raw)
-				h.Store.AddAudit(u.ID, "reset_request", u.Username, clientIP(r), "")
+		if err == nil && h.newResetMailToken(hash, u.ID, u.Email, time.Now()) {
+			if err := h.Mailer.SendReset(u.Email, raw); err != nil {
+				// Nothing went out, so it must not count against the limit.
+				log.Printf("reset: mail for user %d not sent: %v", u.ID, err)
+				h.Store.DeleteToken(hash)
 			}
+			h.Store.AddAudit(u.ID, "reset_request", u.Username, clientIP(r), "")
 		}
 	}
 	w.WriteHeader(204) // always, to avoid user enumeration

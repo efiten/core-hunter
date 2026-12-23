@@ -64,7 +64,7 @@ async function patchUser(id, body) {
 }
 async function resetMail(username) {
   await api('/api/auth/reset-request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: username }) })
-  alert('Reset mail sent (if the account has an email).')
+  alert('Reset mail sent, if the account has an email and got none in the last 15 minutes.')
 }
 
 async function invite(ev) {

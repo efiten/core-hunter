@@ -213,6 +213,31 @@ func (s *Store) CreateToken(tokenHash string, userID int64, purpose, expiresAt s
 	return err
 }
 
+// CreateMailToken stores a token that is mailed to an address, unless one that
+// expires after recentAfter was already stored for it, used or not. An address
+// is not verified, so all accounts that name it count together, except that the
+// oldest one is held back only by its own tokens: a later account must not cost
+// the owner their mail. One statement, so parallel requests cannot both pass.
+func (s *Store) CreateMailToken(tokenHash string, userID int64, purpose, email, expiresAt, recentAfter string) (bool, error) {
+	res, err := s.db.Exec(
+		`INSERT INTO tokens(token_hash,user_id,purpose,expires_at)
+		 SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
+		   SELECT 1 FROM tokens t JOIN users u ON u.id=t.user_id
+		   WHERE t.purpose=?3 AND t.expires_at>?5 AND lower(u.email)=lower(?6)
+		     AND (t.user_id=?2 OR ?2<>(SELECT min(id) FROM users WHERE lower(email)=lower(?6))))`,
+		tokenHash, userID, purpose, expiresAt, recentAfter, email)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (s *Store) DeleteToken(tokenHash string) error {
+	_, err := s.db.Exec(`DELETE FROM tokens WHERE token_hash=?`, tokenHash)
+	return err
+}
+
 // ConsumeToken atomically marks a valid, unexpired, unused token of the given
 // purpose as used and returns it. Returns nil when the token is absent, wrong
 // purpose, already used, or expired (expiresAt <= now, RFC3339 string compare).
