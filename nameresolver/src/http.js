@@ -33,7 +33,15 @@ export function positionsResponse(store) {
 // createServer wires the resolve endpoint + a healthz liveness probe.
 export function createServer(store) {
   return http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost')
+    let url
+    try {
+      url = new URL(req.url, 'http://localhost')
+    } catch {
+      // '//' and '/\\' parse as a URL without a host
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'bad request' }))
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain' })
       res.end('ok')
