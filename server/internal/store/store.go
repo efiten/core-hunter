@@ -161,7 +161,7 @@ func Open(path string) (*Store, error) {
 //
 // The same key also joins a reception to its copy through an extra broker, and
 // there the first arrival does not always win: a row from our own broker
-// replaces the extra-broker copy (Insert). The app's classification knows the
+// takes over the names, sender and channel of the extra-broker copy (Insert). The app's classification knows the
 // channel and the replies it asked for, the server's classification of the raw
 // frame does not, so the site row is the one with more in it.
 func (s *Store) enforceReceptionIdentity() error {
@@ -244,17 +244,19 @@ func (s *Store) Insert(r Reception) error {
 		r.Source = SourceSite
 	}
 	// A site row takes over the row an extra broker stored first, never the
-	// reverse; id, ingested_at and message_id stay as stored. Any other source
-	// is ignored when the key exists, so the first arrival keeps it.
+	// reverse. It brings the names, the sender, the channel and the
+	// classification; id, ingested_at, message_id, signal, position and topic
+	// stay as first stored. Any other source
+	// is ignored when the key exists, so the first arrival keeps it. Signal and
+	// position are the same reception's, so there is nothing to take over there.
 	verb, tail := "INSERT OR IGNORE", ""
 	if r.Source == SourceSite {
 		verb = "INSERT"
 		tail = ` ON CONFLICT(hunter_pubkey, rx_at, raw) DO UPDATE SET
-		  hunter_name=excluded.hunter_name, snr=excluded.snr, rssi=excluded.rssi, packet_type=excluded.packet_type,
+		  hunter_name=excluded.hunter_name, packet_type=excluded.packet_type,
 		  sender_key=excluded.sender_key, sender_keylen=excluded.sender_keylen, sender_role=excluded.sender_role,
 		  sender_kind=excluded.sender_kind, sender_id=excluded.sender_id, sender_label=excluded.sender_label,
 		  channel_name=excluded.channel_name, is_direct=excluded.is_direct, hops=excluded.hops,
-		  lat=excluded.lat, lon=excluded.lon, pos_acc_m=excluded.pos_acc_m, mqtt_topic=excluded.mqtt_topic,
 		  source=excluded.source
 		  WHERE hunter_receptions.source <> 'site'`
 	}

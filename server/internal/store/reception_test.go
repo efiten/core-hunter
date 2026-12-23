@@ -485,3 +485,28 @@ func TestParsePayloadChecksAndNormalizesTheTime(t *testing.T) {
 		}
 	}
 }
+
+// A site row takes over what the broker copy could not say (names, channel);
+// the measurement and the place stay as first stored.
+func TestInsertSiteRowKeepsTheMeasurementOfTheFirstCopy(t *testing.T) {
+	st := openMem(t)
+	first := dupRow("dmc", "", "", "", "first")
+	first.Lat, first.Lon, first.SNR, first.RSSI, first.MQTTTopic = 52.1, 4.3, 4.5, -91, "obs"
+	second := dupRow("site", "channel_name", "#test", "x", "second")
+	second.Lat, second.Lon, second.SNR, second.RSSI, second.MQTTTopic = 10, 20, 12, -20, "packets"
+	first.PosAccM, second.PosAccM = f64(8), f64(1)
+	for _, r := range []Reception{first, second} {
+		if err := st.Insert(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var lat, lon, snr, acc float64
+	var rssi int
+	var topic, name string
+	if err := st.db.QueryRow(`SELECT lat,lon,pos_acc_m,snr,rssi,mqtt_topic,hunter_name FROM hunter_receptions`).Scan(&lat, &lon, &acc, &snr, &rssi, &topic, &name); err != nil {
+		t.Fatal(err)
+	}
+	if lat != 52.1 || lon != 4.3 || acc != 8 || snr != 4.5 || rssi != -91 || topic != "obs" || name != "x" {
+		t.Fatalf("got %v,%v acc %v snr %v rssi %v %s %q", lat, lon, acc, snr, rssi, topic, name)
+	}
+}
