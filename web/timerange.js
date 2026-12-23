@@ -191,10 +191,14 @@ export function rangeForRole(from, to, { degraded } = {}) {
 // saying on the button and not only in the guest notice: the button is where
 // the range is chosen, and "Last 30 days" beside a ticker holding one day is
 // exactly the mismatch that reads as a bug.
-export function rangeLabelFor(from, to, nowMs, { degraded } = {}) {
+//
+// One other hunter picked is the exception: that hex heat is windowed too.
+// Below member the roster names the others as h1, h2, ... and only the caller's
+// own companions by pubkey, and the server uses the first of a selection.
+export function rangeLabelFor(from, to, nowMs, { degraded, hunters = [] } = {}) {
   const base = rangeLabel(from, to, nowMs)
-  if (!degraded) return base
-  return exceedsGuestWindow(from, to, nowMs) ? `${base} (ticker: 24 h)` : base
+  if (!degraded || !exceedsGuestWindow(from, to, nowMs)) return base
+  return /^h\d+$/.test(hunters[0] || '') ? `${base} (this hunter: 24 h)` : `${base} (ticker: 24 h)`
 }
 
 export function rangeLabel(from, to, nowMs) {

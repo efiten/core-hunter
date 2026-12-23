@@ -87,7 +87,8 @@ export function nodePosReason(role) {
 // The two layers said different things about time (#440), so the copy had to
 // as well: coverage (the hex heat, and the layer the map opens on) is not
 // windowed for anyone, while the 24 h window is only on individual receptions
-// (/api/points, applyGuestWindowCap).
+// (/api/points, applyGuestWindowCap) and on the coverage of one other hunter,
+// which is no anonymous total any more.
 //
 // Since #493 there is only one layer down here, so the sentence about
 // individual receptions is about the ticker, which keeps its own /api/points
@@ -107,9 +108,9 @@ export function nodePosReason(role) {
 export function guestNotice(role) {
   if (atLeast(role, 'member')) return null
   if (role === 'hunter') {
-    return 'Hunter view: ~1 km cells, hunters not named, no time limit. Ticker shows the last 24 h; filter to your own companion to see those in full. An admin verifies you as a member for the point layer and the rest.'
+    return 'Hunter view: ~1 km cells, hunters not named, no time limit. Ticker and a picked hunter show the last 24 h; filter to your own companion to see it in full. An admin verifies you as a member for the point layer and the rest.'
   }
-  return 'Guest view: ~1 km cells, hunters not named, no time limit. Ticker shows the last 24 h. Log in for individual receptions.'
+  return 'Guest view: ~1 km cells, hunters not named, no time limit. Ticker and a picked hunter show the last 24 h. Log in for individual receptions.'
 }
 export async function fetchMe() {
   try {

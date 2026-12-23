@@ -38,7 +38,7 @@ describe('role helpers', () => {
     for (const role of ['guest', 'hunter']) {
       const n = guestNotice(role)
       expect(n, role).toMatch(/no time limit/i)
-      expect(n, role).toMatch(/ticker shows the last 24 h/i)
+      expect(n, role).toMatch(/ticker and a picked hunter show the last 24 h/i)
       // The old copy opened by claiming the whole view was 24h-bounded.
       expect(n, role).not.toMatch(/^(Guest|Hunter) view: last 24 h/)
     }

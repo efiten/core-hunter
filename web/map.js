@@ -1809,7 +1809,7 @@ function syncTimeUi() {
   // Say so when the server is going to clamp this, rather than labelling a
   // range the data does not cover (#300). Hiding the >24h rows only stops a
   // guest picking one; a shared ?from=now-7d link still lands here.
-  trLabelEl.textContent = rangeLabelFor(fFrom.value, fTo.value, now, { degraded: isDegradedFor(currentRole) })
+  trLabelEl.textContent = rangeLabelFor(fFrom.value, fTo.value, now, { degraded: isDegradedFor(currentRole), hunters: window.selectedHunterIds?.() })
   const active = matchQuickRange(fFrom.value, fTo.value)
   for (const li of trQuick.children) li.classList.toggle('active', !!active && li.dataset.label === active.label)
   const f = resolveTimeValue(fFrom.value, now), t = resolveTimeValue(fTo.value, now)
@@ -2621,6 +2621,7 @@ function syncHunterToggleLabel() {
   const n = hunterPicker.getSelected().length
   hpToggle.textContent = n ? `Hunters (${n}) ▾` : 'Hunters ▾'
   hpToggle.classList.toggle('has-selection', n > 0)
+  syncTimeUi() // the range label says which part is clamped, and that depends on the pick
 }
 
 hunterPicker = createMultiSelectPicker(hunterAdapter, document.getElementById('hp-list'), {
