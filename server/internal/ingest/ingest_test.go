@@ -32,7 +32,7 @@ func (f *fake) InsertRaw(topic, payload, ts, errMsg string) error {
 
 func TestHandleInsertsParsedReception(t *testing.T) {
 	f := &fake{}
-	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"1502aabb00112233445566","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
 	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" }); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestHandleEmptyRaw(t *testing.T) {
 func TestHandleInsertFailure(t *testing.T) {
 	insErr := errors.New("db full")
 	f := &fake{insErr: insErr}
-	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"1502aabb00112233445566","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
 	err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" })
 	if err != insErr {
 		t.Fatalf("Handle should surface insert error, got %v", err)

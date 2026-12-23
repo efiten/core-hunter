@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -97,22 +98,15 @@ type Reception struct {
 }
 
 type payload struct {
-	OriginID     string  `json:"origin_id"`
-	Origin       string  `json:"origin"`
-	Timestamp    string  `json:"timestamp"`
-	Raw          string  `json:"raw"`
-	SNR          float64 `json:"SNR"`
-	RSSI         int     `json:"RSSI"`
-	IsDirect     bool    `json:"is_direct"`
-	Hops         int     `json:"hops"`
-	SenderKey    string  `json:"sender_key"`
-	SenderKeylen int     `json:"sender_keylen"`
-	SenderRole   string  `json:"sender_role"`
-	SenderKind   string  `json:"sender_kind"`
-	SenderID     string  `json:"sender_id"`
-	SenderLabel  string  `json:"sender_label"`
-	ChannelName  string  `json:"channel_name"`
-	PacketType   string  `json:"packet_type"`
+	OriginID    string  `json:"origin_id"`
+	Origin      string  `json:"origin"`
+	Timestamp   string  `json:"timestamp"`
+	Raw         string  `json:"raw"`
+	SNR         float64 `json:"SNR"`
+	RSSI        int     `json:"RSSI"`
+	SenderKind  string  `json:"sender_kind"`
+	SenderID    string  `json:"sender_id"`
+	ChannelName string  `json:"channel_name"`
 	// Pointers throughout the gps block: encoding/json leaves a value type at
 	// its zero value for both a JSON null and an absent key, which is exactly
 	// the distinction that matters here (#346).
@@ -123,6 +117,12 @@ type payload struct {
 	} `json:"gps"`
 }
 
+// nodeIDRe is a public key or a leading part of one, 2 bytes or more.
+var nodeIDRe = regexp.MustCompile(`^([0-9a-f]{2}){2,32}$`)
+
+// ParsePayload reads a reception from our own broker. Who sent the frame, its
+// type and its hops are read off raw, as ParseObs does; of the body's sender
+// only what raw cannot say is used, and only where raw leaves room for it.
 func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, error) {
 	var p payload
 	if err := json.Unmarshal(body, &p); err != nil {
@@ -140,30 +140,47 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 	if err != nil {
 		return Reception{}, err
 	}
-	return Reception{
+	raw := strings.ToLower(p.Raw)
+	c := meshpacket.Classify(raw)
+	r := Reception{
 		HunterPubkey: strings.ToLower(p.OriginID),
 		HunterName:   p.Origin,
 		RxAt:         rxAt,
 		IngestedAt:   ingestedAt,
 		SNR:          p.SNR,
 		RSSI:         p.RSSI,
-		Raw:          strings.ToLower(p.Raw),
-		PacketType:   p.PacketType,
-		SenderKey:    p.SenderKey,
-		SenderKeylen: p.SenderKeylen,
-		SenderRole:   p.SenderRole,
-		SenderKind:   p.SenderKind,
-		SenderID:     p.SenderID,
-		SenderLabel:  p.SenderLabel,
-		ChannelName:  p.ChannelName,
-		IsDirect:     p.IsDirect,
-		Hops:         p.Hops,
+		Raw:          raw,
+		PacketType:   c.PacketType,
+		SenderRole:   c.SenderRole,
+		SenderKind:   c.SenderKind,
+		SenderID:     c.SenderID,
+		SenderLabel:  c.SenderLabel,
+		IsDirect:     c.IsDirect,
+		Hops:         c.Hops,
 		Lat:          *p.GPS.Lat,
 		Lon:          *p.GPS.Lon,
 		PosAccM:      p.GPS.AccM,
 		MQTTTopic:    topic,
 		Source:       SourceSite,
-	}, nil
+	}
+	if c.PacketType == "GroupText" {
+		r.ChannelName = p.ChannelName
+	}
+	id := strings.ToLower(p.SenderID)
+	switch {
+	case p.SenderKind == "channel_name" && p.SenderID != "" && c.PacketType == "GroupText" && c.SenderKind == "" && c.Hops == 0:
+		// the name inside a message the app had the channel key for; the app
+		// sends it as both id and label
+		r.SenderKind, r.SenderID, r.SenderLabel, r.IsDirect = p.SenderKind, p.SenderID, p.SenderID, true
+	case !nodeIDRe.MatchString(id):
+	case p.SenderKind == "trace_reply" && c.PacketType == "Trace",
+		(p.SenderKind == "telemetry_reply" || p.SenderKind == "anon_reply") && c.PacketType == "Response" &&
+			c.SenderKind == "direct_hash" && strings.HasPrefix(id, c.SenderID):
+		// an answer to something this app asked, named after the node it asked;
+		// a Response carries the first byte of that node's key
+		r.SenderKind, r.SenderID, r.SenderLabel, r.SenderRole = p.SenderKind, id, "", ""
+	}
+	return r, nil
 }
 
 // obs is the message a wardrive publisher sends (app/src/wardrive.js buildObs).

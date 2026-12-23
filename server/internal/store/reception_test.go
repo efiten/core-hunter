@@ -11,9 +11,9 @@ import (
 
 const samplePayload = `{
  "origin_id":"aabb","origin":"hunter-1","timestamp":"2026-06-29T10:00:00Z",
- "type":"PACKET","direction":"rx","raw":"deadbeef","SNR":-3.5,"RSSI":-92,
+ "type":"PACKET","direction":"rx","raw":"0500114a00112233445566","SNR":-3.5,"RSSI":-92,
  "is_direct":true,"hops":0,"sender_key":"a1","sender_keylen":1,"sender_role":"",
- "packet_type":"channel-msg","gps":{"lat":51.0,"lon":4.0,"acc_m":8.0}
+ "packet_type":"Response","gps":{"lat":51.0,"lon":4.0,"acc_m":8.0}
 }`
 
 func TestParsePayloadMapsAllFields(t *testing.T) {
@@ -24,10 +24,10 @@ func TestParsePayloadMapsAllFields(t *testing.T) {
 	if r.HunterPubkey != "aabb" || r.HunterName != "hunter-1" {
 		t.Fatalf("hunter fields wrong: %+v", r)
 	}
-	if !r.IsDirect || r.Hops != 0 || r.SenderKeylen != 1 || r.SNR != -3.5 || r.RSSI != -92 {
+	if !r.IsDirect || r.Hops != 0 || r.SNR != -3.5 || r.RSSI != -92 {
 		t.Fatalf("signal/axis fields wrong: %+v", r)
 	}
-	if r.Raw != "deadbeef" || r.PacketType != "channel-msg" || r.Lat != 51.0 {
+	if r.Raw != responseRaw || r.PacketType != "Response" || r.Lat != 51.0 {
 		t.Fatalf("payload fields wrong: %+v", r)
 	}
 	if r.IngestedAt != "2026-06-29T10:00:01Z" || r.MQTTTopic == "" {
@@ -73,7 +73,7 @@ func TestInsertRawRoundTrip(t *testing.T) {
 }
 
 func TestParsePayloadSenderFields(t *testing.T) {
-	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","is_direct":true,"hops":0,
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"1500aa00112233445566778899","is_direct":true,"hops":0,
 	  "sender_kind":"channel_name","sender_id":"Spammer","sender_label":"Spammer","channel_name":"public",
 	  "packet_type":"GroupText","gps":{"lat":1,"lon":2}}`)
 	r, err := ParsePayload("meshcore/hunter/aa/packets", body, "2026-12-01T10:00:01Z")
@@ -88,7 +88,7 @@ func TestParsePayloadSenderFields(t *testing.T) {
 func TestInsertSenderFieldsRoundTrip(t *testing.T) {
 	st, _ := Open(":memory:")
 	defer st.Close()
-	r, _ := ParsePayload("meshcore/hunter/aa/packets", []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","is_direct":true,"hops":0,"sender_kind":"direct_hash","sender_id":"4a","sender_label":"4a","packet_type":"Response","gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
+	r, _ := ParsePayload("meshcore/hunter/aa/packets", []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"0500114a00112233445566","is_direct":true,"hops":0,"sender_kind":"direct_hash","sender_id":"4a","sender_label":"4a","packet_type":"Response","gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
 	if err := st.Insert(r); err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
@@ -508,5 +508,71 @@ func TestInsertSiteRowKeepsTheMeasurementOfTheFirstCopy(t *testing.T) {
 	}
 	if lat != 52.1 || lon != 4.3 || acc != 8 || snr != 4.5 || rssi != -91 || topic != "obs" || name != "x" {
 		t.Fatalf("got %v,%v acc %v snr %v rssi %v %s %q", lat, lon, acc, snr, rssi, topic, name)
+	}
+}
+
+const (
+	groupTextRaw = "1500aa00112233445566778899"
+	responseRaw  = "0500114a00112233445566"
+	traceRaw     = "2600010203040000000000"
+)
+
+// The frame says who sent it. The body is believed only for what the app alone
+// can know: the name inside a channel message it could decrypt, and which of
+// its own asks a reply answers.
+func TestParsePayloadReadsTheSenderFromTheFrame(t *testing.T) {
+	key := "4a" + strings.Repeat("ab", 31)
+	advert, groupText := meshpacket.Classify(advertRaw), meshpacket.Classify(groupTextRaw)
+	for _, c := range []struct {
+		name, raw, body            string
+		kind, id, label, role, chn string
+		direct                     bool
+	}{
+		{"made-up advert identity", responseRaw, `"sender_kind":"advert_pubkey","sender_id":"` + key + `","sender_label":"Fake","sender_role":"Repeater"`,
+			"direct_hash", "4a", "4a", "", "", true},
+		{"unknown kind with a name", responseRaw, `"sender_kind":"x","sender_id":"` + key + `","sender_label":"Fake"`,
+			"direct_hash", "4a", "4a", "", "", true},
+		{"channel name", groupTextRaw, `"sender_kind":"channel_name","sender_id":"Bob","sender_label":"Bob","channel_name":"#test"`,
+			"channel_name", "Bob", "Bob", "", "#test", true},
+		{"channel name on another type", responseRaw, `"sender_kind":"channel_name","sender_id":"Bob","sender_label":"Bob","channel_name":"#test"`,
+			"direct_hash", "4a", "4a", "", "", true},
+		{"trace reply", traceRaw, `"sender_kind":"trace_reply","sender_id":"` + key + `","sender_label":"Fake"`,
+			"trace_reply", key, "", "", "", false},
+		{"trace reply, short id", traceRaw, `"sender_kind":"trace_reply","sender_id":"0a1b"`,
+			"trace_reply", "0a1b", "", "", "", false},
+		{"telemetry reply", responseRaw, `"sender_kind":"telemetry_reply","sender_id":"` + key + `","sender_label":"Fake"`,
+			"telemetry_reply", key, "", "", "", true},
+		{"channel name with another label", groupTextRaw, `"sender_kind":"channel_name","sender_id":"Bob","sender_label":"Other"`,
+			"channel_name", "Bob", "Bob", "", "", true},
+		{"channel label without a name", groupTextRaw, `"sender_kind":"channel_name","sender_id":"","sender_label":"Ghost"`,
+			"", "", "", "", "", groupText.IsDirect},
+		{"channel name on a relayed message", "1541abcd00112233445566", `"sender_kind":"channel_name","sender_id":"Bob","sender_label":"Bob"`,
+			"relay", "abcd", "", "", "", true},
+		{"channel name on a direct route with hops", "1602aabb00112233445566", `"sender_kind":"channel_name","sender_id":"Bob","sender_label":"Bob"`,
+			"", "", "", "", "", false},
+		{"trace reply on a text message", "0941abcd01020304", `"sender_kind":"trace_reply","sender_id":"` + key + `"`,
+			"relay", "abcd", "", "", "", true},
+		{"telemetry reply on a relayed response", "0541abcd114a001122334455", `"sender_kind":"telemetry_reply","sender_id":"` + key + `"`,
+			"relay", "abcd", "", "", "", true},
+		{"telemetry reply from another key than the frame's", responseRaw, `"sender_kind":"telemetry_reply","sender_id":"` + strings.Repeat("cd", 32) + `"`,
+			"direct_hash", "4a", "4a", "", "", true},
+		{"anonymous reply", responseRaw, `"sender_kind":"anon_reply","sender_id":"` + key + `"`,
+			"anon_reply", key, "", "", "", true},
+		{"signed advert with another identity", advertRaw, `"sender_kind":"advert_pubkey","sender_id":"` + key + `","sender_label":"Fake"`,
+			advert.SenderKind, advert.SenderID, advert.SenderLabel, advert.SenderRole, "", advert.IsDirect},
+		{"anonymous reply without a key", responseRaw, `"sender_kind":"anon_reply","sender_id":"not a key"`,
+			"direct_hash", "4a", "4a", "", "", true},
+	} {
+		body := `{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"` + c.raw + `","packet_type":"Bogus","hops":9,"is_direct":true,"gps":{"lat":1,"lon":2},` + c.body + `}`
+		r, err := ParsePayload("meshcore/hunter/aa/packets", []byte(body), "2026-12-01T10:00:01Z")
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if r.SenderKind != c.kind || r.SenderID != c.id || r.SenderLabel != c.label || r.SenderRole != c.role || r.ChannelName != c.chn || r.IsDirect != c.direct {
+			t.Errorf("%s: got %s/%s/%q/%s/%s direct=%v", c.name, r.SenderKind, r.SenderID, r.SenderLabel, r.SenderRole, r.ChannelName, r.IsDirect)
+		}
+		if want := meshpacket.Classify(c.raw); r.PacketType != want.PacketType || r.Hops != want.Hops {
+			t.Errorf("%s: got %s, %d hops", c.name, r.PacketType, r.Hops)
+		}
 	}
 }

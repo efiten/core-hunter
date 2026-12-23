@@ -755,6 +755,14 @@ view, not what is published upstream. The ingestor deduplicates by `(hunter_pubk
 Receptions without a GPS fix are dropped at the PWA before publishing (no row, no publish), and a
 fix too inaccurate to place one is refused there too (#274).
 
+**Who sent the frame is read off `raw`** (`meshpacket.Classify`), and so are its type, role, `hops`
+and `is_direct`: what the body says about those is ignored, and the `sender_key` columns only hold
+values from old rows. From the body come `channel_name` on a channel message, and `sender_kind` with
+`sender_id` for the four senders only the app can know: `channel_name` (the name inside a message it
+could decrypt), `trace_reply`, `telemetry_reply` and `anon_reply` (the node it had asked). A change to
+`classifyReception` in the app therefore also belongs in `server/internal/meshpacket/classify.go`, or
+the map names another sender than the phone.
+
 **`origin_id` must be the `{rxPubkey}` of the topic** (case does not matter). Anything else is
 dead-lettered: the topic is what a broker can tie to a publisher, the body is not.
 
