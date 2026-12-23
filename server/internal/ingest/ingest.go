@@ -23,8 +23,20 @@ func HandleObs(s Store, source, topic string, body []byte, now func() string) er
 	})
 }
 
+// A reception is a frame of a few hundred bytes plus short labels, a topic is a
+// prefix plus a public key. Anything larger is not kept, not even as a dead
+// letter: storing it is the cost to avoid.
+const (
+	maxBodyBytes  = 4 << 10
+	maxTopicBytes = 256
+)
+
 func handle(s Store, topic string, body []byte, now func() string,
 	parse func(topic string, body []byte, ts string) (store.Reception, error)) error {
+	if len(body) > maxBodyBytes || len(topic) > maxTopicBytes {
+		log.Printf("ingest: dropped %.80q: topic of %d bytes, body of %d bytes", topic, len(topic), len(body))
+		return nil
+	}
 	ts := now()
 	r, err := parse(topic, body, ts)
 	if err != nil {

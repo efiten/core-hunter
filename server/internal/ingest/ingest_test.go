@@ -179,3 +179,22 @@ func TestHandleObsDeadLettersAnUnusableObs(t *testing.T) {
 		t.Fatalf("want parse and missing-raw dead letters, got %+v", f.raws)
 	}
 }
+
+// Nothing of an oversized message is kept, not even as a dead letter: both
+// tables are what it would fill up.
+func TestHandleDropsAnOversizedMessage(t *testing.T) {
+	good := `{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lat":1,"lon":2},"origin":"`
+	for _, c := range []struct{ name, topic, body string }{
+		{"body", "meshcore/hunter/aa/packets", good + strings.Repeat("x", 5000) + `"}`},
+		{"unusable body", "meshcore/hunter/aa/packets", strings.Repeat("x", 5000)},
+		{"topic", "meshcore/hunter/" + strings.Repeat("a", 300) + "/packets", good + `"}`},
+	} {
+		f := &fake{}
+		if err := Handle(f, c.topic, []byte(c.body), func() string { return "2026-12-01T10:00:01Z" }); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if n := len(f.got) + len(f.raws); n != 0 {
+			t.Errorf("%s: %d rows stored, want 0", c.name, n)
+		}
+	}
+}

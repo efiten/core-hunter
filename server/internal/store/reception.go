@@ -24,7 +24,13 @@ var ErrNoSignal = errors.New("obs has no RSSI or SNR")
 // to capture without a GPS fix — and a value type would silently turn a
 // missing lat/lon into 0,0, a real coordinate in the Gulf of Guinea. Callers
 // route it to the dead-letter table like any other parse failure (#346).
-var ErrNoPosition = errors.New("payload has no gps lat/lon")
+var ErrNoPosition = errors.New("payload has no usable gps lat/lon")
+
+// validPos refuses what is no place on the globe. A coordinate such as 1e307
+// becomes infinite once it is snapped, and JSON cannot carry that.
+func validPos(lat, lon float64) bool {
+	return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
 
 // ErrOriginNotTopic is returned for an obs whose origin_id is empty or differs
 // from the pubkey segment of its topic, or whose topic is not
@@ -107,7 +113,7 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 	if err := json.Unmarshal(body, &p); err != nil {
 		return Reception{}, err
 	}
-	if p.GPS == nil || p.GPS.Lat == nil || p.GPS.Lon == nil {
+	if p.GPS == nil || p.GPS.Lat == nil || p.GPS.Lon == nil || !validPos(*p.GPS.Lat, *p.GPS.Lon) {
 		return Reception{}, ErrNoPosition
 	}
 	return Reception{
@@ -167,7 +173,7 @@ func ParseObs(topic string, body []byte, ingestedAt, source string) (Reception, 
 		o.OriginID == "" || strings.ToLower(o.OriginID) != strings.ToLower(seg[2]) {
 		return Reception{}, ErrOriginNotTopic
 	}
-	if o.Pos == nil || o.Pos.Lat == nil || o.Pos.Lon == nil {
+	if o.Pos == nil || o.Pos.Lat == nil || o.Pos.Lon == nil || !validPos(*o.Pos.Lat, *o.Pos.Lon) {
 		return Reception{}, ErrNoPosition
 	}
 	if o.RSSI == nil || o.SNR == nil {

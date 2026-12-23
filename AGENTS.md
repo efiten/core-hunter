@@ -91,7 +91,7 @@ server/               Go MQTT ingestor + SQLite
     main.go           Entry point: config → store → MQTT → ingest loop + /healthz
   internal/config/    Config loader (config.Load)
   internal/store/     hunter_receptions schema, ParsePayload, Open/Insert/Close
-  internal/ingest/    Handle(Store, topic, body, now) — broker-independent, never drops
+  internal/ingest/    Handle(Store, topic, body, now) — broker-independent; dead-letters what it cannot store
   Dockerfile          Distroless CGO-free image (runs as uid 65532)
   config.example.json Template — copy to config.json on the deploy host
 
@@ -760,6 +760,11 @@ them is dead-lettered into `raw_messages` rather than stored, since a value type
 absence into 0,0, a real coordinate off West Africa. `acc_m` may be absent or `null` when the device
 reports no accuracy figure; it is then stored as SQL `NULL`, never as `0` — which would mean the most
 accurate fix in the table (#346). Keep the ingestor's `gps` fields pointers for exactly this reason.
+A `lat` outside -90..90 or a `lon` outside -180..180 is dead-lettered as well.
+
+**Size limits.** A message over 4 KiB, or on a topic over 256 bytes, is dropped with a log line and
+not kept anywhere (`server/internal/ingest/ingest.go`). An honest reception is one frame in hex plus
+short labels.
 
 ### Other brokers, and the wardrive format (#554)
 
@@ -836,5 +841,5 @@ unique and not `"site"`: `site` is the source of a reception from our own broker
 - The ingestor uses a **persistent MQTT session** (`CleanSession=false`) so the broker queues QoS 1
   messages during ingestor downtime. Together with the PWA's IndexedDB queue, this is the
   "no lost receptions" guarantee.
-- Parse failures and insert failures in the ingestor divert to a `raw_messages` dead-letter table —
-  no message is silently dropped.
+- Parse failures and insert failures in the ingestor divert to a `raw_messages` dead-letter table,
+  which keeps the newest 10000 rows. Every message that is not stored leaves a log line.

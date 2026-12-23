@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -98,5 +99,15 @@ func TestAdvertNameDecodesLikeTextDecoder(t *testing.T) {
 		if got := decodeUTF8(b); got != c.want {
 			t.Errorf("%s: got %q want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// A discover reply ends with a public key of 32 bytes at most; what a frame
+// carries after it is not part of the id.
+func TestClassifyCutsADiscoverIDToAKey(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	c := Classify("2e00" + "9200" + "01020304" + key + strings.Repeat("cd", 60))
+	if c.SenderKind != "discover_pubkey" || c.SenderID != key {
+		t.Fatalf("got %s %q", c.SenderKind, c.SenderID)
 	}
 }

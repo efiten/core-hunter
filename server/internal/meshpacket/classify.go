@@ -127,7 +127,7 @@ func classifyOrigin(c Classification, ptype byte, p []byte) Classification {
 	case ptype == ptControl && len(p) >= discoverMin && p[0]&0xF0 == discoverFlag:
 		c.IsDirect = true
 		c.SenderKind = "discover_pubkey"
-		c.SenderID = hex.EncodeToString(p[6:])
+		c.SenderID = hex.EncodeToString(p[6:min(len(p), 6+32)])
 		c.SenderRole = discoverRole(p[0] & 0x0F)
 	case (ptype == ptRequest || ptype == ptResponse || ptype == ptText) && len(p) >= 4:
 		c.IsDirect = true

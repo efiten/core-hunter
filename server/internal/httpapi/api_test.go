@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1059,5 +1060,23 @@ func TestHeatmapRefusesMoreThanTwoSizes(t *testing.T) {
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("three sizes: got %d, want 400", w.Code)
+	}
+}
+
+func TestWriteJSONReportsWhatItCannotEncode(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeJSON(w, map[string]any{"lat": math.Inf(1)})
+	if w.Code != 500 || strings.Contains(w.Body.String(), "Inf") {
+		t.Fatalf("got %d %q, want 500 without the Go error", w.Code, w.Body)
+	}
+}
+
+// A row stored before positions were checked must not cost everyone the answer.
+func TestPointsGuestSkipsAStoredRowOffTheGlobe(t *testing.T) {
+	st := seedPointsStore(t)
+	defer st.Close()
+	st.Insert(store.Reception{HunterPubkey: "cccc", RxAt: time.Now().UTC().Format(time.RFC3339), Raw: "00", Lat: 1e307, Lon: 4})
+	if n := pointsIn(t, st, Guest(), ""); n != 2 {
+		t.Fatalf("got %d rows, want the 2 real ones", n)
 	}
 }
