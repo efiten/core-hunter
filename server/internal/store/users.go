@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -242,6 +243,20 @@ type AuditEvent struct {
 	Details string
 }
 
+// noAccount selects the audit rows anyone can add without an account. An
+// endpoint that writes another such row belongs in here.
+const noAccount = `((actor_user_id IS NULL AND action='login_fail') OR action='reset_request')`
+
+// anonAuditKeep is how many of those rows are kept, per action.
+var anonAuditKeep = 10000
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return strings.ToValidUTF8(s[:n], "")
+	}
+	return s
+}
+
 func (s *Store) AddAudit(actorUserID int64, action, target, ip, details string) error {
 	var actor any
 	if actorUserID == 0 {
@@ -251,9 +266,17 @@ func (s *Store) AddAudit(actorUserID int64, action, target, ip, details string) 
 	}
 	_, err := s.db.Exec(
 		`INSERT INTO audit_log(at,actor_user_id,action,target,ip,details) VALUES(?,?,?,?,?,?)`,
-		nowRFC3339(), actor, action, target, ip, details)
+		nowRFC3339(), actor, action, clip(target, 128), clip(ip, 64), clip(details, 256))
+	if err == nil && (action == "login_fail" || action == "reset_request") {
+		_, err = s.db.Exec(`DELETE FROM audit_log WHERE `+noAccount+` AND action=? AND id <=
+			(SELECT id FROM audit_log WHERE `+noAccount+` AND action=? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+			action, action, anonAuditKeep)
+	}
 	return err
 }
+
+// ListAudit returns the newest events, of which at most half are rows anyone
+// can add without an account: more of those must not hide what the others did.
 func (s *Store) ListAudit(limit int) ([]AuditEvent, error) {
 	if limit <= 0 {
 		limit = 100
@@ -262,7 +285,9 @@ func (s *Store) ListAudit(limit int) ([]AuditEvent, error) {
 		`SELECT a.id,a.at,COALESCE(u.username,''),a.action,COALESCE(a.target,''),
 		        COALESCE(a.ip,''),COALESCE(a.details,'')
 		 FROM audit_log a LEFT JOIN users u ON u.id=a.actor_user_id
-		 ORDER BY a.id DESC LIMIT ?`, limit)
+		 WHERE a.id NOT IN (SELECT id FROM audit_log WHERE `+noAccount+`)
+		    OR a.id IN (SELECT id FROM audit_log WHERE `+noAccount+` ORDER BY id DESC LIMIT ?)
+		 ORDER BY a.id DESC LIMIT ?`, (limit+1)/2, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -81,7 +81,11 @@ func ResolveAuth(s *store.Store, r *http.Request, now time.Time) (Auth, bool) {
 	return Auth{UserID: u.ID, Username: u.Username, Role: u.Role, Companions: comps}, refreshed
 }
 
-// WithAuth wraps a handler, storing the resolved Auth in the request context.
+// maxBodyBytes is far above any request this API takes: small JSON objects.
+const maxBodyBytes = 16 << 10
+
+// WithAuth wraps a handler, storing the resolved Auth in the request context
+// and capping the request body.
 func WithAuth(next http.Handler, s *store.Store, cookieSecure bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a, refreshed := ResolveAuth(s, r, time.Now())
@@ -91,8 +95,9 @@ func WithAuth(next http.Handler, s *store.Store, cookieSecure bool) http.Handler
 				http.SetCookie(w, sessionCookie(ck.Value, true, cookieSecure))
 			}
 		}
-		ctx := context.WithValue(r.Context(), authCtxKey, a)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		r = r.WithContext(context.WithValue(r.Context(), authCtxKey, a))
+		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		next.ServeHTTP(w, r)
 	})
 }
 

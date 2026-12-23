@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -168,5 +169,94 @@ func TestAudit(t *testing.T) {
 	}
 	if ev[1].Actor != "root" {
 		t.Fatalf("actor should resolve to username: %+v", ev[1])
+	}
+}
+
+// Anyone can add login_fail rows without an account, so they may not push the
+// other events out of the list the admin page asks for.
+func TestAnonymousLoginFailuresDoNotHideOtherEvents(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	uid, _ := st.CreateUser("root", "", "h", "admin", "active")
+	st.AddAudit(uid, "login_ok", "root", "192.0.2.1", "")
+	for i := 0; i < 300; i++ {
+		st.AddAudit(0, "login_fail", "root", "192.0.2.9", "")
+	}
+	ev, err := st.ListAudit(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := map[string]int{}
+	for i, e := range ev {
+		n[e.Action]++
+		if i > 0 && ev[i-1].ID < e.ID {
+			t.Fatal("the list must stay newest first")
+		}
+	}
+	if n["login_ok"] != 1 || n["login_fail"] != 50 {
+		t.Fatalf("got %v, want the login_ok row and 50 failures", n)
+	}
+}
+
+func TestAuditFieldsAndAnonymousRowsAreBounded(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	defer func(n int) { anonAuditKeep = n }(anonAuditKeep)
+	anonAuditKeep = 10
+	long := strings.Repeat("x", 5000)
+	uid, _ := st.CreateUser("root", "", "h", "admin", "active")
+	st.AddAudit(uid, "login_ok", "root", "192.0.2.1", "")
+	for i := 0; i < 25; i++ {
+		st.AddAudit(0, "login_fail", long, long, long)
+	}
+	ev, _ := st.ListAudit(1000)
+	if len(ev) != 11 {
+		t.Fatalf("%d rows kept, want 10 failures and the login_ok row", len(ev))
+	}
+	if e := ev[0]; len(e.Target) != 128 || len(e.IP) != 64 || len(e.Details) != 256 {
+		t.Fatalf("stored lengths %d/%d/%d, want 128/64/256", len(e.Target), len(e.IP), len(e.Details))
+	}
+}
+
+// A reset can be asked for without an account too, and its row names the
+// account it is for as the actor.
+func TestResetRequestsDoNotHideOrEvictOtherEvents(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	defer func(n int) { anonAuditKeep = n }(anonAuditKeep)
+	anonAuditKeep = 60
+	uid, _ := st.CreateUser("root", "", "h", "admin", "active")
+	st.AddAudit(uid, "user_patch", "x", "192.0.2.1", "")
+	for i := 0; i < 100; i++ {
+		st.AddAudit(uid, "reset_request", "root", "192.0.2.9", "")
+	}
+	for i := 0; i < 100; i++ {
+		st.AddAudit(0, "login_fail", "root", "192.0.2.9", "")
+	}
+	count := func(limit int) map[string]int {
+		n := map[string]int{}
+		ev, err := st.ListAudit(limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ev {
+			n[e.Action]++
+		}
+		return n
+	}
+	if n := count(100); n["user_patch"] != 1 || n["login_fail"]+n["reset_request"] != 50 {
+		t.Errorf("view: got %v, want user_patch and 50 of the others", n)
+	}
+	if n := count(1000); n["reset_request"] != 60 || n["login_fail"] != 60 {
+		t.Errorf("kept: got %v, want 60 of each", n)
+	}
+}
+
+func TestAuditClipKeepsWholeCharacters(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	st.AddAudit(0, "login_fail", strings.Repeat("x", 127)+"é", "", "")
+	if ev, _ := st.ListAudit(1); ev[0].Target != strings.Repeat("x", 127) {
+		t.Fatalf("got %q", ev[0].Target)
 	}
 }
