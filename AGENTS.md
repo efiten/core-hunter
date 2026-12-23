@@ -755,6 +755,9 @@ view, not what is published upstream. The ingestor deduplicates by `(hunter_pubk
 Receptions without a GPS fix are dropped at the PWA before publishing (no row, no publish), and a
 fix too inaccurate to place one is refused there too (#274).
 
+**`origin_id` must be the `{rxPubkey}` of the topic** (case does not matter). Anything else is
+dead-lettered: the topic is what a broker can tie to a publisher, the body is not.
+
 **`gps` is required; `acc_m` is optional.** `lat` and `lon` must both be present — a payload without
 them is dead-lettered into `raw_messages` rather than stored, since a value type would turn the
 absence into 0,0, a real coordinate off West Africa. `acc_m` may be absent or `null` when the device

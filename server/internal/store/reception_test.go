@@ -41,7 +41,7 @@ func TestInsertRoundTrip(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer st.Close()
-	r, _ := ParsePayload("t", []byte(samplePayload), "2026-06-29T10:00:01Z")
+	r, _ := ParsePayload("meshcore/hunter/aabb/packets", []byte(samplePayload), "2026-06-29T10:00:01Z")
 	if err := st.Insert(r); err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
@@ -73,10 +73,10 @@ func TestInsertRawRoundTrip(t *testing.T) {
 }
 
 func TestParsePayloadSenderFields(t *testing.T) {
-	body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","is_direct":true,"hops":0,
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","is_direct":true,"hops":0,
 	  "sender_kind":"channel_name","sender_id":"Spammer","sender_label":"Spammer","channel_name":"public",
 	  "packet_type":"GroupText","gps":{"lat":1,"lon":2}}`)
-	r, err := ParsePayload("t", body, "now")
+	r, err := ParsePayload("meshcore/hunter/aa/packets", body, "2026-12-01T10:00:01Z")
 	if err != nil {
 		t.Fatalf("ParsePayload: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestParsePayloadSenderFields(t *testing.T) {
 func TestInsertSenderFieldsRoundTrip(t *testing.T) {
 	st, _ := Open(":memory:")
 	defer st.Close()
-	r, _ := ParsePayload("t", []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","is_direct":true,"hops":0,"sender_kind":"direct_hash","sender_id":"4a","sender_label":"4a","packet_type":"Response","gps":{"lat":1,"lon":2}}`), "now")
+	r, _ := ParsePayload("meshcore/hunter/aa/packets", []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","is_direct":true,"hops":0,"sender_kind":"direct_hash","sender_id":"4a","sender_label":"4a","packet_type":"Response","gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
 	if err := st.Insert(r); err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
@@ -115,8 +115,8 @@ func TestParsePayloadKeepsUnknownAccuracyDistinctFromZero(t *testing.T) {
 		{"absent key", `{"lat":1,"lon":2}`, nil},
 	}
 	for _, c := range cases {
-		body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","gps":` + c.gps + `}`)
-		r, err := ParsePayload("t", body, "now")
+		body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":` + c.gps + `}`)
+		r, err := ParsePayload("meshcore/hunter/aa/packets", body, "2026-12-01T10:00:01Z")
 		if err != nil {
 			t.Fatalf("%s: ParsePayload: %v", c.name, err)
 		}
@@ -140,11 +140,11 @@ func TestInsertStoresUnknownAccuracyAsNULL(t *testing.T) {
 	// Both parses are checked: if ParsePayload ever started rejecting a
 	// payload without acc_m, an ignored error would leave a zero Reception
 	// whose PosAccM is nil anyway, and this test would still pass.
-	unknown, err := ParsePayload("t", []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","gps":{"lat":1,"lon":2}}`), "now")
+	unknown, err := ParsePayload("meshcore/hunter/aa/packets", []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
 	if err != nil {
 		t.Fatalf("ParsePayload (unknown accuracy): %v", err)
 	}
-	known, err := ParsePayload("t", []byte(`{"origin_id":"bb","timestamp":"t","raw":"00","gps":{"lat":1,"lon":2,"acc_m":12}}`), "now")
+	known, err := ParsePayload("meshcore/hunter/bb/packets", []byte(`{"origin_id":"bb","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lat":1,"lon":2,"acc_m":12}}`), "2026-12-01T10:00:01Z")
 	if err != nil {
 		t.Fatalf("ParsePayload (known accuracy): %v", err)
 	}
@@ -170,12 +170,12 @@ func TestInsertStoresUnknownAccuracyAsNULL(t *testing.T) {
 // lands in the dead-letter table, rather than being stored at the null island.
 func TestParsePayloadRejectsAMissingPosition(t *testing.T) {
 	for _, body := range []string{
-		`{"origin_id":"aa","timestamp":"t","raw":"00"}`,
-		`{"origin_id":"aa","timestamp":"t","raw":"00","gps":{}}`,
-		`{"origin_id":"aa","timestamp":"t","raw":"00","gps":{"lat":1}}`,
-		`{"origin_id":"aa","timestamp":"t","raw":"00","gps":{"lon":2}}`,
+		`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00"}`,
+		`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{}}`,
+		`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lat":1}}`,
+		`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lon":2}}`,
 	} {
-		if _, err := ParsePayload("t", []byte(body), "now"); err == nil {
+		if _, err := ParsePayload("meshcore/hunter/aa/packets", []byte(body), "2026-12-01T10:00:01Z"); err == nil {
 			t.Fatalf("want error for %s", body)
 		}
 	}
@@ -195,7 +195,7 @@ func obsJSON(raw, rssi, extra string) []byte {
 }
 
 func TestParsePayloadFoldsCase(t *testing.T) {
-	r, err := ParsePayload("t", []byte(`{"origin_id":"AABB","timestamp":"x","raw":"0A0B","gps":{"lat":1,"lon":2}}`), "i")
+	r, err := ParsePayload("meshcore/hunter/AABB/packets", []byte(`{"origin_id":"AABB","timestamp":"2026-12-01T10:00:00.000Z","raw":"0A0B","gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func openMem(t *testing.T) *Store {
 
 func TestOpenAddsSourceColumn(t *testing.T) {
 	st := openMem(t)
-	r, _ := ParsePayload("t", []byte(samplePayload), "i")
+	r, _ := ParsePayload("meshcore/hunter/aabb/packets", []byte(samplePayload), "2026-12-01T10:00:01Z")
 	r.Source = ""
 	if err := st.Insert(r); err != nil {
 		t.Fatal(err)
@@ -440,5 +440,29 @@ func TestRawMessagesAreCapped(t *testing.T) {
 	st.db.QueryRow(`SELECT count(*), min(CAST(payload AS INTEGER)) FROM raw_messages`).Scan(&n, &first)
 	if n != 10 || first != "15" {
 		t.Fatalf("%d rows from %s, want the newest 10, from 15", n, first)
+	}
+}
+
+func siteBody(origin, at string) []byte {
+	return []byte(`{"origin_id":"` + origin + `","timestamp":"` + at + `","raw":"00","gps":{"lat":1,"lon":2}}`)
+}
+
+func TestParsePayloadRefusesOriginNotMatchingTopic(t *testing.T) {
+	const at, ing = "2026-12-01T10:00:00.000Z", "2026-12-01T10:00:01Z"
+	for _, c := range []struct{ topic, origin string }{
+		{"meshcore/hunter/ccdd/packets", "aabb"},
+		{"meshcore/hunter//packets", ""},
+		{"meshcore/hunter/aabb/packets", ""},
+		{"meshcore/hunter/aabb/packets/extra", "aabb"},
+		{"other/hunter/aabb/packets", "aabb"},
+		{"meshcore/client/aabb/packets", "aabb"},
+		{"meshcore/hunter/aabb/status", "aabb"},
+	} {
+		if _, err := ParsePayload(c.topic, siteBody(c.origin, at), ing); !errors.Is(err, ErrOriginNotTopic) {
+			t.Errorf("%s from %q: got %v, want ErrOriginNotTopic", c.topic, c.origin, err)
+		}
+	}
+	if r, err := ParsePayload("meshcore/hunter/aabb/packets", siteBody("AABB", at), ing); err != nil || r.HunterPubkey != "aabb" {
+		t.Errorf("case must not matter: %+v, %v", r, err)
 	}
 }

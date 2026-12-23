@@ -13,9 +13,11 @@ type Config struct {
 	MQTTURL      string `json:"mqttUrl"`
 	MQTTUsername string `json:"mqttUsername"`
 	MQTTPassword string `json:"mqttPassword"`
-	MQTTTopic    string `json:"mqttTopic"`
-	DBPath       string `json:"dbPath"`
-	HTTPAddr     string `json:"httpAddr"`
+	// MQTTTopic narrows what is read; a topic of another shape than
+	// meshcore/hunter/<pubkey>/packets is dead-lettered.
+	MQTTTopic string `json:"mqttTopic"`
+	DBPath    string `json:"dbPath"`
+	HTTPAddr  string `json:"httpAddr"`
 	// CSDBPath is the read-only path to the CoreScope meshcore.db (mounted into
 	// the container). Empty disables the /api/observer-points endpoint.
 	CSDBPath string `json:"csDbPath"`
@@ -24,13 +26,13 @@ type Config struct {
 	Ignore []string `json:"ignore"`
 
 	// --- user management (v1.0) ---
-	CookieSecure     bool     `json:"cookieSecure"` // default true (see Load)
-	BaseURL          string   `json:"baseUrl"`      // e.g. https://map.mesh-hunter.eu, for mail links
-	BrevoSmtpHost    string   `json:"brevoSmtpHost"`
-	BrevoSmtpPort    int      `json:"brevoSmtpPort"`
-	BrevoUser        string   `json:"brevoUser"`
-	BrevoApiKey      string   `json:"brevoApiKey"`
-	MailFrom         string   `json:"mailFrom"`
+	CookieSecure  bool   `json:"cookieSecure"` // default true (see Load)
+	BaseURL       string `json:"baseUrl"`      // e.g. https://map.mesh-hunter.eu, for mail links
+	BrevoSmtpHost string `json:"brevoSmtpHost"`
+	BrevoSmtpPort int    `json:"brevoSmtpPort"`
+	BrevoUser     string `json:"brevoUser"`
+	BrevoApiKey   string `json:"brevoApiKey"`
+	MailFrom      string `json:"mailFrom"`
 	// BootstrapAdmin is the username promoted to admin at startup while there is
 	// no active admin. Whoever registers that name first gets it: register it
 	// before the server is reachable for others, and remove this key once the
