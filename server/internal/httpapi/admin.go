@@ -134,6 +134,12 @@ func (h *AdminAPI) UserPatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	if newStatus != "active" || u.Status != "active" {
+		if err := h.Store.DeleteSessionsForUser(id); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	}
 	h.Store.AddAudit(AuthOf(r).UserID, "user_patch", u.Username, clientIP(r), newRole+"/"+newStatus)
 	// Say so, when we can (#530). Both surfaces promise that an admin verifies
 	// you as a member, and until this the promise ended here: a role change and

@@ -193,6 +193,11 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
+func (s *Store) DeleteSessionsForUser(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
+	return err
+}
+
 type Token struct {
 	TokenHash string
 	UserID    int64

@@ -378,3 +378,77 @@ func TestOversizedBodyIsRefused(t *testing.T) {
 		t.Fatalf("an oversized body must leave no audit row, got %d", len(ev))
 	}
 }
+
+func sessionFor(st *store.Store, uid int64) *http.Request {
+	tok, _ := auth.NewSessionToken()
+	st.CreateSession(auth.HashToken(tok), uid, true, "2099-01-01T00:00:00Z", "")
+	r := httptest.NewRequest("GET", "/api/auth/me", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: tok})
+	return r
+}
+
+func TestResetEndsExistingSessions(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
+	other, _ := st.CreateUser("bob", "", "h", "member", "active")
+	old, bobs := sessionFor(st, uid), sessionFor(st, other)
+	raw, hash, _ := newResetToken()
+	st.CreateToken(hash, uid, "reset", "2099-01-01T00:00:00Z")
+	w := httptest.NewRecorder()
+	h.Reset(w, postJSON("/api/auth/reset", `{"token":"`+raw+`","new_password":"correcthorse"}`))
+	if w.Code != 204 {
+		t.Fatalf("reset: %d", w.Code)
+	}
+	if a, _ := ResolveAuth(st, old, time.Now()); a.Role != "guest" {
+		t.Error("a session from before the reset must be over")
+	}
+	if a, _ := ResolveAuth(st, bobs, time.Now()); a.Role != "member" {
+		t.Error("someone else's session must stay")
+	}
+}
+
+func TestDisableEndsSessionsForGood(t *testing.T) {
+	_, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
+	old := sessionFor(st, uid)
+	adm := &AdminAPI{Store: st}
+	for _, status := range []string{"disabled", "active"} {
+		w := httptest.NewRecorder()
+		adm.UserPatch(w, adminReq("PATCH", "/api/admin/users/"+itoa(uid), `{"status":"`+status+`"}`, Auth{UserID: 99, Role: "admin"}))
+		if w.Code != 204 {
+			t.Fatalf("%s: %d", status, w.Code)
+		}
+	}
+	if a, _ := ResolveAuth(st, old, time.Now()); a.Role != "guest" {
+		t.Error("a session from before the disable must not come back")
+	}
+}
+
+func TestSessionHasAMaximumAge(t *testing.T) {
+	_, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
+	r := sessionFor(st, uid)
+	if a, _ := ResolveAuth(st, r, time.Now().Add(maxSessionAge-time.Hour)); a.Role != "member" {
+		t.Error("just under the maximum: want member")
+	}
+	if a, _ := ResolveAuth(st, r, time.Now().Add(maxSessionAge+time.Hour)); a.Role != "guest" {
+		t.Error("past the maximum: want guest")
+	}
+}
+
+// An account that was disabled before disabling ended sessions still has them.
+func TestEnableEndsSessionsFromBeforeTheDisable(t *testing.T) {
+	_, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
+	old := sessionFor(st, uid)
+	st.SetRoleStatus(uid, "member", "disabled")
+	w := httptest.NewRecorder()
+	(&AdminAPI{Store: st}).UserPatch(w, adminReq("PATCH", "/api/admin/users/"+itoa(uid), `{"status":"active"}`, Auth{UserID: 99, Role: "admin"}))
+	if a, _ := ResolveAuth(st, old, time.Now()); w.Code != 204 || a.Role != "guest" {
+		t.Errorf("status %d, role %s: the old session must not come back", w.Code, a.Role)
+	}
+}
