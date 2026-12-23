@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func seed(t *testing.T) *Store {
 	st, err := Open(":memory:")
@@ -264,6 +268,64 @@ func TestQueryPointsChannelIsNotBucketedByLength(t *testing.T) {
 	for _, p := range got {
 		if p.SenderKind == "channel_name" {
 			t.Fatalf("a channel row was bucketed by its id length: %+v", p)
+		}
+	}
+}
+
+// The minimum per message used to be worked out again for every row, which for
+// n copies of one message is n*n work on the only database connection.
+func TestOriginOnlyStaysFastForManyCopies(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 8000
+	for i := 0; i < n; i++ {
+		_, err := tx.Exec(`INSERT INTO hunter_receptions(hunter_pubkey,hunter_name,rx_at,ingested_at,snr,rssi,raw,packet_type,is_direct,hops,lat,lon,message_id)
+			VALUES('aa','A',?,'x',1,-90,'00','Ack',0,?,51,4,'m1')`, i, 1+i%2)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	pts, _, err := st.QueryPoints(Filter{OriginOnly: true, Limit: n})
+	if err != nil || len(pts) != n/2 {
+		t.Fatalf("got %d rows, %v, want %d", len(pts), err, n/2)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("took %v for %d copies", d, n)
+	}
+}
+
+// The guest view asks for 24 h, and must not walk everything ever stored for it.
+func TestOriginOnlyUsesTheTimeWindow(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w, args := Filter{OriginOnly: true, From: "2026-12-01T00:00:00Z"}.where()
+	rows, err := st.db.Query(`EXPLAIN QUERY PLAN SELECT id FROM hunter_receptions WHERE `+w+` ORDER BY rx_at DESC LIMIT 501`, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(detail, "SCAN hunter_receptions") {
+			t.Errorf("reads the whole table: %s", detail)
 		}
 	}
 }
