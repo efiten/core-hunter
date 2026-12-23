@@ -108,7 +108,7 @@ func main() {
 		_, _ = w.Write([]byte(`{"status":"ok","version":"` + version.Version + `"}`))
 	})
 	httpapi.RegisterRoutes(mux, st, cfg.Ignore, cs, deps)
-	handler := httpapi.WithAuth(mux, st, cfg.CookieSecure)
+	handler := newHandler(mux, st, cfg)
 
 	go func() {
 		if err := http.ListenAndServe(cfg.HTTPAddr, handler); err != nil {
@@ -138,6 +138,12 @@ func main() {
 		c.Disconnect(250)
 	}
 	_ = st.Close()
+}
+
+// newHandler wraps the routes in what every request passes: the client address
+// first, because the session layer and the rate limits use it.
+func newHandler(mux http.Handler, st *store.Store, cfg config.Config) http.Handler {
+	return httpapi.RealIP(httpapi.WithAuth(mux, st, cfg.CookieSecure), cfg.TrustedProxies)
 }
 
 // seedAdmin gives a new install its first admin. Once an active admin exists it

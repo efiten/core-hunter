@@ -360,3 +360,7 @@ func TestCompanionChallenge(t *testing.T) {
 		t.Fatalf("challenge for a short pubkey: want 400, got %d", w2.Code)
 	}
 }
+
+func postJSON(path, body string) *http.Request {
+	return httptest.NewRequest("POST", path, strings.NewReader(body))
+}

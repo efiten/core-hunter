@@ -103,10 +103,8 @@ func AuthOf(r *http.Request) Auth {
 	return Guest()
 }
 
+// clientIP is the caller's address, as RealIP left it in RemoteAddr.
 func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -215,7 +213,7 @@ func (h *AuthAPI) authForUser(userID int64) Auth {
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,32}$`)
 
 func (h *AuthAPI) Register(w http.ResponseWriter, r *http.Request) {
-	if !h.Limiter.Allow(clientIP(r), time.Now()) {
+	if !h.Limiter.Allow(limitKey(r), time.Now()) {
 		writeErr(w, 429, "rate_limited")
 		return
 	}
@@ -276,7 +274,7 @@ func (h *AuthAPI) Register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthAPI) Login(w http.ResponseWriter, r *http.Request) {
-	if !h.Limiter.Allow(clientIP(r), time.Now()) {
+	if !h.Limiter.Allow(limitKey(r), time.Now()) {
 		writeErr(w, 429, "rate_limited")
 		return
 	}
@@ -350,7 +348,7 @@ func newResetToken() (raw, hash string, err error) {
 }
 
 func (h *AuthAPI) ResetRequest(w http.ResponseWriter, r *http.Request) {
-	if !h.Limiter.Allow(clientIP(r), time.Now()) {
+	if !h.Limiter.Allow(limitKey(r), time.Now()) {
 		writeErr(w, 429, "rate_limited")
 		return
 	}
