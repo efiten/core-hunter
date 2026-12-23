@@ -152,14 +152,14 @@ func (f Filter) where() (string, []any) {
 		inner.OriginOnly = false
 		inner.Hops = nil
 		iw, iargs := inner.where()
-		conds = append(conds, `message_id <> '' AND hops = (
-			SELECT MIN(h2.hops) FROM hunter_receptions h2
-			WHERE h2.message_id = hunter_receptions.message_id AND `+iw+`
-		) AND 1 < (
-			SELECT COUNT(*) FROM hunter_receptions h3
-			WHERE h3.message_id = hunter_receptions.message_id AND `+iw+`
+		// Grouped once, not looked up per row: the copies of one message are
+		// what a flood has thousands of. The + keeps SQLite from walking the
+		// whole message_id index for it, whatever time window was asked for.
+		conds = append(conds, `(message_id, hops) IN (
+			SELECT message_id, MIN(hops) FROM hunter_receptions
+			WHERE +message_id <> '' AND `+iw+`
+			GROUP BY +message_id HAVING COUNT(*) > 1
 		)`)
-		args = append(args, iargs...)
 		args = append(args, iargs...)
 	}
 	if len(f.Hunter) > 0 {
