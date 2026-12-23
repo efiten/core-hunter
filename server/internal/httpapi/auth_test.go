@@ -364,3 +364,17 @@ func TestCompanionChallenge(t *testing.T) {
 func postJSON(path, body string) *http.Request {
 	return httptest.NewRequest("POST", path, strings.NewReader(body))
 }
+
+func TestOversizedBodyIsRefused(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	w := httptest.NewRecorder()
+	WithAuth(http.HandlerFunc(h.Login), st, false).ServeHTTP(w,
+		postJSON("/api/auth/login", `{"username":"`+strings.Repeat("u", 64<<10)+`","password":"x"}`))
+	if w.Code != 400 {
+		t.Fatalf("got %d, want 400", w.Code)
+	}
+	if ev, _ := st.ListAudit(10); len(ev) != 0 {
+		t.Fatalf("an oversized body must leave no audit row, got %d", len(ev))
+	}
+}
