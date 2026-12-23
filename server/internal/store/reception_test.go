@@ -466,3 +466,22 @@ func TestParsePayloadRefusesOriginNotMatchingTopic(t *testing.T) {
 		t.Errorf("case must not matter: %+v, %v", r, err)
 	}
 }
+
+func TestParsePayloadChecksAndNormalizesTheTime(t *testing.T) {
+	const topic, ing = "meshcore/hunter/aabb/packets", "2026-12-01T10:00:00Z"
+	for _, at := range []string{"9999-01-01T00:00:00.000Z", "2026-12-01T10:11:00.000Z", "yesterday", ""} {
+		if _, err := ParsePayload(topic, siteBody("aabb", at), ing); !errors.Is(err, ErrBadRxAt) {
+			t.Errorf("%q: got %v, want ErrBadRxAt", at, err)
+		}
+	}
+	for in, want := range map[string]string{
+		"2026-12-01T09:59:59.123Z":      "2026-12-01T09:59:59.123Z",
+		"2026-12-01T10:09:00.000Z":      "2026-12-01T10:09:00.000Z",
+		"2026-07-01T10:00:00Z":          "2026-07-01T10:00:00.000Z", // queued for months: still welcome
+		"2026-12-01T10:30:00.000+01:00": "2026-12-01T09:30:00.000Z",
+	} {
+		if r, err := ParsePayload(topic, siteBody("aabb", in), ing); err != nil || r.RxAt != want {
+			t.Errorf("%q: got %q, %v, want %q", in, r.RxAt, err, want)
+		}
+	}
+}

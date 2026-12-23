@@ -758,6 +758,10 @@ fix too inaccurate to place one is refused there too (#274).
 **`origin_id` must be the `{rxPubkey}` of the topic** (case does not matter). Anything else is
 dead-lettered: the topic is what a broker can tie to a publisher, the body is not.
 
+**`timestamp` may be old, not in the future.** A phone sends what it queued offline, however long
+ago. A time more than 10 minutes ahead of the ingestor, or one that is no RFC3339, is dead-lettered:
+a phone whose clock runs that far ahead loses its receptions.
+
 **`gps` is required; `acc_m` is optional.** `lat` and `lon` must both be present — a payload without
 them is dead-lettered into `raw_messages` rather than stored, since a value type would turn the
 absence into 0,0, a real coordinate off West Africa. `acc_m` may be absent or `null` when the device
