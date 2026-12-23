@@ -36,9 +36,10 @@ export async function handleMessage(payloadBuf, { store, cache }) {
   const rec = extractAdvert(decoded)
   if (!rec) return null
 
-  const prev = cache.get(rec.pubkey)
-  if (!gateDecision(prev, rec)) return null
+  if (!gateDecision(cache.get(rec.pubkey), rec)) return null
   if (!(await isSigned(rawHex))) return null
+  // Again: another copy of this advert may have been written meanwhile.
+  if (!gateDecision(cache.get(rec.pubkey), rec)) return null
 
   store.upsert(rec)
   cache.set(rec.pubkey, { name: rec.name, lat: rec.lat, lon: rec.lon })

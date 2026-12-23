@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder'
 import { handleMessage } from '../ingest.js'
 
 // Same real advert fixture as advert.test.js, wrapped in the observer JSON envelope.
@@ -52,5 +53,39 @@ describe('handleMessage', () => {
     expect(await handleMessage(Buffer.from(JSON.stringify({ raw })), { store, cache })).toBeNull()
     expect(store.rows.size).toBe(0)
     expect(cache.size).toBe(0)
+  })
+
+  it('keeps the row of a known node when a forged advert names it', async () => {
+    const store = memStore()
+    const cache = new Map()
+    const send = (raw) => handleMessage(Buffer.from(JSON.stringify({ raw })), { store, cache })
+    const rec = await send(ADVERT)
+    const LAT = 'A076D502' // 47.543968, little endian
+    expect(ADVERT.split(LAT)).toHaveLength(2)
+    for (const forged of [ADVERT.slice(0, -2) + '73', ADVERT.replace(LAT, '00000000')]) {
+      expect(await send(forged)).toBeNull()
+    }
+    expect(store.rows.get(rec.pubkey)).toEqual(rec)
+    expect(cache.get(rec.pubkey)).toEqual({ name: rec.name, lat: rec.lat, lon: rec.lon })
+  })
+
+  // Several observers report one advert, and their copies arrive together.
+  it('writes copies that arrive together once', async () => {
+    let writes = 0
+    const store = { ...memStore(), upsert: () => { writes++ } }
+    const cache = new Map()
+    const msg = Buffer.from(JSON.stringify({ raw: ADVERT }))
+    await Promise.all([1, 2, 3].map(() => handleMessage(msg, { store, cache })))
+    expect(writes).toBe(1)
+  })
+
+  it('does not verify an advert that changes nothing', async () => {
+    const deps = { store: memStore(), cache: new Map() }
+    const msg = Buffer.from(JSON.stringify({ raw: ADVERT }))
+    const spy = vi.spyOn(MeshCoreDecoder, 'decodeWithVerification')
+    await handleMessage(msg, deps)
+    await handleMessage(msg, deps)
+    expect(spy).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
   })
 })
