@@ -206,6 +206,8 @@ test('the roster follows the role: pseudonyms as a guest, names after login, pse
   await page.locator('#hp-list .tl-row', { hasText: 'Hunter 1' }).click()
   await expect(page.locator('#hp-toggle')).toHaveText('Hunters (1) ▾')
   await expect(page).toHaveURL(/hunter=h1/)
+  // One other hunter is served for 24 h only, and the range label says so.
+  await expect(page.locator('#tr-label')).toHaveText('Last 30 days (this hunter: 24 h)')
   await page.keyboard.press('Escape')
 
   // Log in without a reload. The pick was a pseudonym token the member roster

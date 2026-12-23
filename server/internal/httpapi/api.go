@@ -276,7 +276,7 @@ func RegisterRoutes(mux *http.ServeMux, s *store.Store, ignore []string, cs *sto
 				for i := range zs {
 					if zs[i] > guestHeatmapMaxZ { zs[i] = guestHeatmapMaxZ }
 				}
-				// Deliberately NOT windowed (#440). The 24h clamp that used to
+				// Deliberately NOT windowed (#440) unless narrowed to one hunter. The 24h clamp that used to
 				// sit here made a first-time visitor land on a blank map in any
 				// area nobody had driven that day, hiding everything the project
 				// has mapped from exactly the person deciding whether to join.
@@ -285,7 +285,12 @@ func RegisterRoutes(mux *http.ServeMux, s *store.Store, ignore []string, cs *sto
 				// cell. /api/points keeps its own clamp (applyGuestWindowCap) --
 				// an all-time points scatter is both less legible and more
 				// identifying than the hex.
-				f = snapBBox(f)
+				if len(f.Hunter) > 0 {
+					// Narrowed to one other hunter it is no aggregate any more.
+					f = applyGuestWindowCap(f, time.Now())
+				} else {
+					f = snapBBox(f)
+				}
 			}
 		}
 		f.Limit = heatmapCap
@@ -337,7 +342,17 @@ func RegisterRoutes(mux *http.ServeMux, s *store.Store, ignore []string, cs *sto
 			ps := auth.Pseudonyms(ord)
 			own := map[string]bool{}
 			for _, c := range a.Companions { own[strings.ToLower(c)] = true }
-			hs = pseudonymiseHunters(hs, ps, own)
+			// Everyone else only when they were out in the guest window: who
+			// was out in a past hour, next to the anonymous heatmap of that
+			// hour, says where they were.
+			g := applyGuestWindowCap(f, time.Now())
+			recent, err := s.Hunters(g.From, g.To, g.Ignore)
+			if err != nil { http.Error(w, err.Error(), 500); return }
+			shown := []store.Hunter{}
+			for _, h := range hs { if own[h.Pubkey] { shown = append(shown, h) } }
+			for _, h := range recent { if !own[h.Pubkey] { shown = append(shown, h) } }
+			sort.SliceStable(shown, func(i, j int) bool { return shown[i].Count > shown[j].Count })
+			hs = pseudonymiseHunters(shown, ps, own)
 		}
 		writeJSON(w, map[string]any{"hunters": hs})
 	})

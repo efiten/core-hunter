@@ -312,6 +312,13 @@ describe('rangeLabelFor — the clamp note names what it applies to (#492, #493)
   it('names the ticker when the range reaches past 24 h', () => {
     expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true })).toBe('Last 30 days (ticker: 24 h)')
   })
+  // Narrowed to one other hunter the hexes keep the 24 h window too.
+  it('names the whole view when one other hunter is picked', () => {
+    expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true, hunters: ['h3'] })).toBe('Last 30 days (this hunter: 24 h)')
+  })
+  it('keeps the ticker note for the own companion, which is a pubkey', () => {
+    expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true, hunters: ['ab12'] })).toBe('Last 30 days (ticker: 24 h)')
+  })
   it('says nothing for a range inside the window', () => {
     expect(rangeLabelFor('now-6h', 'now', NOW, { degraded: true })).toBe('Last 6 hours')
   })

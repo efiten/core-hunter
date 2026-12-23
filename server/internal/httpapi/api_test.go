@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1078,5 +1079,80 @@ func TestPointsGuestSkipsAStoredRowOffTheGlobe(t *testing.T) {
 	st.Insert(store.Reception{HunterPubkey: "cccc", RxAt: time.Now().UTC().Format(time.RFC3339), Raw: "00", Lat: 1e307, Lon: 4})
 	if n := pointsIn(t, st, Guest(), ""); n != 2 {
 		t.Fatalf("got %d rows, want the 2 real ones", n)
+	}
+}
+
+// One other hunter is no anonymous aggregate: named by token, their cells keep
+// the 24 h window that /api/points has, whatever from/to asks for.
+func TestHeatmapOfOneOtherHunterIsWindowed(t *testing.T) {
+	st := seedPointsStore(t)
+	defer st.Close()
+	old := time.Now().Add(-72 * time.Hour)
+	slice := "&from=" + old.Add(-time.Hour).UTC().Format(time.RFC3339) + "&to=" + old.Add(time.Hour).UTC().Format(time.RFC3339)
+	// h1 is Bob: one recent row and one of 72 h old.
+	if n := heatmapTotal(t, doHeatmap(t, st, Guest(), "?z=12&hunter=h1")); n != 1 {
+		t.Errorf("h1: count %d, want only the recent row", n)
+	}
+	if n := heatmapTotal(t, doHeatmap(t, st, Guest(), "?z=12&hunter=h1"+slice)); n != 0 {
+		t.Errorf("h1, old slice: count %d, want 0", n)
+	}
+	bob := Auth{Role: "hunter", UserID: 3, Companions: []string{"bbbb"}}
+	if n := heatmapTotal(t, doHeatmap(t, st, bob, "?z=12&hunter=bbbb")); n != 2 {
+		t.Errorf("own companion: count %d, want the full history", n)
+	}
+}
+
+// The hunter list would otherwise tell who was out in any past hour, and the
+// unfiltered heatmap for that hour shows where.
+func TestHunterListIsWindowedBelowMember(t *testing.T) {
+	st := seedPointsStore(t)
+	defer st.Close()
+	st.Insert(store.Reception{HunterPubkey: "cccc", HunterName: "Carol", RxAt: "2026-01-01T10:00:00Z", Raw: "00", Lat: 51, Lon: 4})
+	st.Insert(store.Reception{HunterPubkey: "aaaa", HunterName: "Alice", RxAt: "2026-01-02T10:00:00Z", Raw: "00", Lat: 51, Lon: 4})
+	count := func(a Auth, q string) map[string]int {
+		mux := http.NewServeMux()
+		RegisterRoutes(mux, st, nil, nil, nil)
+		r := httptest.NewRequest("GET", "/api/hunters"+q, nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authCtxKey, a)))
+		var out struct{ Hunters []store.Hunter }
+		json.Unmarshal(w.Body.Bytes(), &out)
+		m := map[string]int{}
+		for _, h := range out.Hunters {
+			m[h.Name] = h.Count
+		}
+		return m
+	}
+	eq := func(what string, got, want map[string]int) {
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", what, got, want)
+		}
+	}
+	// By first appearance: Carol 1, Alice 2, Bob 3.
+	eq("guest", count(Guest(), ""), map[string]int{"Hunter 2": 1, "Hunter 3": 1})
+	eq("guest, old slice", count(Guest(), "?from=2026-01-01T00:00:00Z&to=2026-01-01T23:00:00Z"), map[string]int{})
+	eq("hunter", count(aliceHunter, ""), map[string]int{"Alice": 2, "Hunter 3": 1})
+	eq("member", count(Auth{Role: "member"}, ""), map[string]int{"Alice": 2, "Bob": 2, "Carol": 1})
+}
+
+// The box is widened once: a second time would take in the next cell.
+func TestHeatmapOfOneHunterKeepsTheBox(t *testing.T) {
+	st := seedPointsStore(t)
+	defer st.Close()
+	st.Insert(store.Reception{HunterPubkey: "bbbb", HunterName: "Bob", RxAt: time.Now().UTC().Format(time.RFC3339), RSSI: -70, Raw: "01", Lat: 51.31, Lon: 4.45})
+	for _, q := range []string{"", "&hunter=h1"} {
+		if n := heatmapTotal(t, doHeatmap(t, st, Guest(), "?z=12&bbox=51.29,4.4,51.3,4.5"+q)); n != 0 {
+			t.Errorf("%q: %d rows from outside the box", q, n)
+		}
+	}
+}
+
+// A hunter account gets the guest window for everyone but themselves.
+func TestHunterAccountSeesAnotherHunterWindowed(t *testing.T) {
+	st := seedPointsStore(t)
+	defer st.Close()
+	a := Auth{Role: "hunter", UserID: 1, Companions: []string{"aaaa"}}
+	if n := heatmapTotal(t, doHeatmap(t, st, a, "?z=12&hunter=h1")); n != 1 {
+		t.Errorf("h1: count %d, want only the recent row", n)
 	}
 }
