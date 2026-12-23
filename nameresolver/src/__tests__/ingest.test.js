@@ -16,29 +16,41 @@ function memStore() {
 }
 
 describe('handleMessage', () => {
-  it('decodes an advert envelope and upserts the name', () => {
+  it('decodes an advert envelope and upserts the name', async () => {
     const store = memStore()
     const cache = new Map()
-    const rec = handleMessage(Buffer.from(JSON.stringify({ raw: ADVERT })), { store, cache })
+    const rec = await handleMessage(Buffer.from(JSON.stringify({ raw: ADVERT })), { store, cache })
     expect(rec.name).toBe('WW7STR/PugetMesh Cougar')
     expect(store.rows.get(rec.pubkey).name).toBe('WW7STR/PugetMesh Cougar')
     expect(cache.get(rec.pubkey)).toEqual({ name: 'WW7STR/PugetMesh Cougar', lat: 47.543968, lon: -122.108616 })
   })
 
-  it('is a no-op on the second identical advert (write-gate)', () => {
+  it('is a no-op on the second identical advert (write-gate)', async () => {
     const store = memStore()
     const cache = new Map()
-    handleMessage(Buffer.from(JSON.stringify({ raw: ADVERT })), { store, cache })
+    await handleMessage(Buffer.from(JSON.stringify({ raw: ADVERT })), { store, cache })
     let writes = 0
     const spyStore = { ...store, upsert: () => { writes++ } }
-    handleMessage(Buffer.from(JSON.stringify({ raw: ADVERT })), { store: spyStore, cache })
+    await handleMessage(Buffer.from(JSON.stringify({ raw: ADVERT })), { store: spyStore, cache })
     expect(writes).toBe(0)
   })
 
-  it('returns null for malformed JSON, missing raw, or a non-advert', () => {
+  it('returns null for malformed JSON, missing raw, or a non-advert', async () => {
     const deps = { store: memStore(), cache: new Map() }
-    expect(handleMessage(Buffer.from('not json'), deps)).toBeNull()
-    expect(handleMessage(Buffer.from(JSON.stringify({ nope: 1 })), deps)).toBeNull()
-    expect(handleMessage(Buffer.from(JSON.stringify({ raw: 'zz' })), deps)).toBeNull()
+    expect(await handleMessage(Buffer.from('not json'), deps)).toBeNull()
+    expect(await handleMessage(Buffer.from(JSON.stringify({ nope: 1 })), deps)).toBeNull()
+    expect(await handleMessage(Buffer.from(JSON.stringify({ raw: 'zz' })), deps)).toBeNull()
+  })
+
+  // Same frame with one character of the name, or of the pubkey, changed.
+  it.each([
+    ['name', ADVERT.slice(0, -2) + '73'],
+    ['pubkey', ADVERT.slice(0, 4) + '7F' + ADVERT.slice(6)],
+  ])('drops an advert whose signature does not cover its %s', async (_what, raw) => {
+    const store = memStore()
+    const cache = new Map()
+    expect(await handleMessage(Buffer.from(JSON.stringify({ raw })), { store, cache })).toBeNull()
+    expect(store.rows.size).toBe(0)
+    expect(cache.size).toBe(0)
   })
 })

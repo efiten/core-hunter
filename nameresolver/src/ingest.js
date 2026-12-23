@@ -3,9 +3,21 @@ import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder'
 import { extractAdvert } from './advert.js'
 import { gateDecision } from './writegate.js'
 
+// signatureValid exists only when verification ran, so `=== true` is the one
+// reading that fails closed (see verifyAdvertSignature in app/src/decode.js).
+async function isSigned(rawHex) {
+  try {
+    const v = await MeshCoreDecoder.decodeWithVerification(rawHex)
+    return v?.payload?.decoded?.signatureValid === true
+  } catch {
+    return false
+  }
+}
+
 // handleMessage processes one MQTT payload. The observer envelope is JSON with
-// a hex packet in `raw`. Returns the written record or null (dropped).
-export function handleMessage(payloadBuf, { store, cache }) {
+// a hex packet in `raw`. Returns the written record or null (dropped). A name
+// is written only when the advert is signed by the pubkey it claims.
+export async function handleMessage(payloadBuf, { store, cache }) {
   let msg
   try {
     msg = JSON.parse(payloadBuf.toString())
@@ -26,6 +38,7 @@ export function handleMessage(payloadBuf, { store, cache }) {
 
   const prev = cache.get(rec.pubkey)
   if (!gateDecision(prev, rec)) return null
+  if (!(await isSigned(rawHex))) return null
 
   store.upsert(rec)
   cache.set(rec.pubkey, { name: rec.name, lat: rec.lat, lon: rec.lon })
@@ -43,11 +56,8 @@ export function startIngest(cfg, { store, cache }) {
     for (const t of cfg.topics) client.subscribe(t, { qos: 0 })
   })
   client.on('message', (_topic, payload) => {
-    try {
-      handleMessage(payload, { store, cache })
-    } catch {
-      // one bad packet must not kill the stream
-    }
+    // one bad packet must not kill the stream
+    handleMessage(payload, { store, cache }).catch(() => {})
   })
   client.on('error', (e) => {
     console.error('nameresolver: mqtt error:', e.message)
