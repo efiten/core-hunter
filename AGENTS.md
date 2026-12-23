@@ -818,8 +818,9 @@ unique and not `"site"`: `site` is the source of a reception from our own broker
 - The `track` message is not read, only `obs`.
 - The `source` column holds the broker `id` (`site` for our own broker).
 - `origin_id` and `raw` are folded to lower case, so the same reception through two brokers is one key.
-- Insert rule: a row from our own broker replaces an extra-broker copy of the same reception, never
-  the reverse (`server/internal/store/store.go`).
+- Insert rule: a row from our own broker takes over the names, sender, channel and classification of
+  an extra-broker copy of the same reception, never the reverse. Position, signal and topic stay as
+  first stored (`server/internal/store/store.go`).
 
 ---
 
