@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 
@@ -47,6 +48,12 @@ type Config struct {
 	// must carry the ?limit= it should ask for per page — that is what opts it
 	// into paging, and it caps a page at 2000 rows.
 	NodePositionUpstreams []string `json:"nodePositionUpstreams"`
+
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For is believed,
+	// as prefixes: "192.0.2.1/32". Behind a proxy that is not listed, every
+	// visitor shares one login rate limit. List only the proxy itself: a client
+	// inside a listed range can claim any address.
+	TrustedProxies []netip.Prefix `json:"trustedProxies"`
 
 	// ExtraBrokers are other MQTT brokers whose wardrive obs messages are read
 	// into hunter_receptions next to our own (#735).

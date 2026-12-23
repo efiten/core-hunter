@@ -15,6 +15,7 @@ type RateLimiter struct {
 	limit  int
 	window time.Duration
 	m      map[string]*bucket
+	swept  time.Time
 }
 
 func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
@@ -24,6 +25,14 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 func (rl *RateLimiter) Allow(key string, now time.Time) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	if now.Sub(rl.swept) >= rl.window {
+		for k, b := range rl.m {
+			if now.Sub(b.windowStart) >= rl.window {
+				delete(rl.m, k)
+			}
+		}
+		rl.swept = now
+	}
 	b := rl.m[key]
 	if b == nil || now.Sub(b.windowStart) >= rl.window {
 		rl.m[key] = &bucket{windowStart: now, count: 1}

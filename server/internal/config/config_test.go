@@ -114,3 +114,17 @@ func TestLoadWithoutExtraBrokers(t *testing.T) {
 		t.Fatalf("want nil, got %+v", c.ExtraBrokers)
 	}
 }
+
+func TestLoadTrustedProxies(t *testing.T) {
+	path := t.TempDir() + "/c.json"
+	os.WriteFile(path, []byte(`{"trustedProxies":["192.0.2.1/32"]}`), 0o600)
+	c, err := Load(path)
+	if err != nil || len(c.TrustedProxies) != 1 || c.TrustedProxies[0].String() != "192.0.2.1/32" {
+		t.Fatalf("got %v, %v", c.TrustedProxies, err)
+	}
+	// A typo must stop the start: ignored, it puts every visitor in one bucket.
+	os.WriteFile(path, []byte(`{"trustedProxies":["192.0.2.1"]}`), 0o600)
+	if _, err := Load(path); err == nil {
+		t.Fatal("an address without a prefix length must be refused")
+	}
+}

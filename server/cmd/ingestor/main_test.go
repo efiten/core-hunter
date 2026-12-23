@@ -1,8 +1,12 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"testing"
 
+	"github.com/efiten/core-hunter/server/internal/config"
 	"github.com/efiten/core-hunter/server/internal/store"
 )
 
@@ -35,5 +39,25 @@ func TestSeedAdmin(t *testing.T) {
 				t.Fatalf("got %s/%s, want %s/%s", u.Role, u.Status, c.wantRole, c.wantStat)
 			}
 		})
+	}
+}
+
+// The handler main serves must read the client address through the proxy list.
+func TestHandlerUsesTrustedProxies(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	mux := http.NewServeMux()
+	got := ""
+	mux.HandleFunc("/", func(_ http.ResponseWriter, r *http.Request) { got = r.RemoteAddr })
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "192.0.2.1:1"
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	newHandler(mux, st, config.Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}}).
+		ServeHTTP(httptest.NewRecorder(), r)
+	if got != "203.0.113.9" {
+		t.Fatalf("got %q", got)
 	}
 }

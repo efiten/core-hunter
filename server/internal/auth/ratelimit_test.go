@@ -23,3 +23,22 @@ func TestRateLimiter(t *testing.T) {
 		t.Fatal("next window should reset the bucket")
 	}
 }
+
+func TestRateLimiterForgetsOldKeys(t *testing.T) {
+	rl := NewRateLimiter(2, time.Minute)
+	t0 := time.Unix(1000, 0)
+	for i := 0; i < 1000; i++ {
+		rl.Allow(string(rune('a'+i)), t0)
+	}
+	late := t0.Add(50 * time.Second)
+	rl.Allow("live", late)
+	rl.Allow("live", late)
+	now := t0.Add(61 * time.Second)
+	rl.Allow("sweeps", now)
+	if n := len(rl.m); n != 2 {
+		t.Errorf("%d keys kept, want 2", n)
+	}
+	if rl.Allow("live", now) {
+		t.Error("a key inside its window lost its count")
+	}
+}
