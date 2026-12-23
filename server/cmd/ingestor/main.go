@@ -75,13 +75,7 @@ func main() {
 
 	// --- user management wiring ---
 	if cfg.BootstrapAdmin != "" {
-		if u, _ := st.UserByUsername(cfg.BootstrapAdmin); u != nil {
-			if err := st.SetRoleStatus(u.ID, "admin", "active"); err != nil {
-				log.Printf("bootstrap admin: %v", err)
-			} else {
-				log.Printf("bootstrap admin: promoted %q to admin", cfg.BootstrapAdmin)
-			}
-		}
+		seedAdmin(st, cfg.BootstrapAdmin)
 	}
 	var mailer httpapi.Mailer
 	if cfg.BrevoSmtpHost != "" {
@@ -144,6 +138,34 @@ func main() {
 		c.Disconnect(250)
 	}
 	_ = st.Close()
+}
+
+// seedAdmin gives a new install its first admin. Once an active admin exists it
+// does nothing, so a role or status an admin took away stays away at a restart.
+// It goes by name alone: see config.Config.BootstrapAdmin.
+func seedAdmin(st *store.Store, username string) {
+	n, err := st.CountActiveAdmins()
+	if err != nil {
+		log.Printf("bootstrap admin: %v", err)
+		return
+	}
+	if n > 0 {
+		return
+	}
+	u, err := st.UserByUsername(username)
+	if err != nil {
+		log.Printf("bootstrap admin: %v", err)
+		return
+	}
+	if u == nil || u.Status != "active" {
+		log.Printf("bootstrap admin: there is no admin, and %q is not an active account", username)
+		return
+	}
+	if err := st.SetRoleStatus(u.ID, "admin", "active"); err != nil {
+		log.Printf("bootstrap admin: %v", err)
+	} else {
+		log.Printf("bootstrap admin: promoted %q to admin", username)
+	}
 }
 
 // connectExtraBroker starts a client for one extra broker and returns at once.

@@ -31,7 +31,11 @@ type Config struct {
 	BrevoUser        string   `json:"brevoUser"`
 	BrevoApiKey      string   `json:"brevoApiKey"`
 	MailFrom         string   `json:"mailFrom"`
-	BootstrapAdmin   string   `json:"bootstrapAdmin"`   // username promoted to admin on startup if it exists
+	// BootstrapAdmin is the username promoted to admin at startup while there is
+	// no active admin. Whoever registers that name first gets it: register it
+	// before the server is reachable for others, and remove this key once the
+	// account is admin.
+	BootstrapAdmin   string   `json:"bootstrapAdmin"`
 	ResolveUpstreams []string `json:"resolveUpstreams"` // SF7/SF8 resolve URLs proxied by /api/resolve
 	// Bulk registry URLs proxied by /api/nodes/positions (#377). Separate from
 	// ResolveUpstreams rather than derived from it: the two are sibling paths on
