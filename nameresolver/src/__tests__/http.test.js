@@ -1,3 +1,4 @@
+import net from 'node:net'
 import { describe, it, expect } from 'vitest'
 import { resolvePrefixResponse, positionsResponse, createServer } from '../http.js'
 
@@ -103,6 +104,32 @@ describe('createServer', () => {
       expect(await r.json()).toEqual({ prefix: 'aabbcc', pubkey: 'aabbccdd', name: 'One', ambiguous: false })
     } finally {
       await new Promise((resolve) => server.close(resolve))
+    }
+  })
+})
+
+// fetch() normalises its URL, so the request line has to be written by hand.
+function rawGet(port, target) {
+  return new Promise((resolve, reject) => {
+    let out = ''
+    const s = net.connect(port, '127.0.0.1', () => s.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`))
+    s.on('data', (d) => { out += d })
+    s.on('end', () => resolve(Number(out.split(' ')[1])))
+    s.on('error', reject)
+  })
+}
+
+describe('createServer', () => {
+  it('answers 400 to a request target that is no URL, and keeps serving', async () => {
+    const server = createServer(fakeStore([]))
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const { port } = server.address()
+    try {
+      expect(await rawGet(port, '//')).toBe(400)
+      expect(await rawGet(port, '/\\')).toBe(400)
+      expect(await rawGet(port, '/healthz')).toBe(200)
+    } finally {
+      server.close()
     }
   })
 })
