@@ -1156,3 +1156,16 @@ func TestHunterAccountSeesAnotherHunterWindowed(t *testing.T) {
 		t.Errorf("h1: count %d, want only the recent row", n)
 	}
 }
+
+// Rows with a time still to come sort first, so without an upper bound they
+// take the places of the real ones under the row cap.
+func TestPointsGuestSeesNoFutureRow(t *testing.T) {
+	st := seedPointsStore(t)
+	defer st.Close()
+	st.Insert(store.Reception{HunterPubkey: "cccc", RxAt: "9999-01-01T00:00:00Z", Raw: "00", Lat: 51, Lon: 4})
+	for _, q := range []string{"", "?to=9999-12-31T00:00:00Z"} {
+		if n := pointsIn(t, st, Guest(), q); n != 2 {
+			t.Errorf("%q: got %d rows, want the 2 recent ones", q, n)
+		}
+	}
+}

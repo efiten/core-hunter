@@ -40,17 +40,31 @@ func validPos(lat, lon float64) bool {
 // receptions under another hunter's key.
 var ErrOriginNotTopic = errors.New("origin_id does not match its topic")
 
-// ErrBadRxAt is returned for an obs whose rx_at does not parse as RFC 3339 or
-// lies more than maxRxAtAhead after the ingest time. Every time filter compares
+// ErrBadRxAt is returned for a message whose time does not parse as RFC 3339 or
+// lies more than MaxRxAtAhead after the ingest time. Every time filter compares
 // strings, and a future-dated row would sit in every guest's 24 h window and
 // sort first under every LIMIT.
-var ErrBadRxAt = errors.New("obs rx_at is not a usable time")
+var ErrBadRxAt = errors.New("reception time is not usable")
 
-const maxRxAtAhead = 10 * time.Minute
+const MaxRxAtAhead = 10 * time.Minute
 
 // rxAtLayout is the shape JS toISOString() produces, which is what our own app
 // sends, so our own obs stay byte-identical and dedup keeps working.
 const rxAtLayout = "2006-01-02T15:04:05.000Z"
+
+// parseRxAt checks a reception time against the ingest time and puts it in
+// rxAtLayout. An old one is fine: a phone keeps what it could not send.
+func parseRxAt(at, ingestedAt string) (string, error) {
+	ing, err := time.Parse(time.RFC3339, ingestedAt)
+	if err != nil {
+		return "", err
+	}
+	rx, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil || rx.After(ing.Add(MaxRxAtAhead)) {
+		return "", ErrBadRxAt
+	}
+	return rx.UTC().Format(rxAtLayout), nil
+}
 
 type Reception struct {
 	HunterPubkey string
@@ -122,10 +136,14 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 	if p.GPS == nil || p.GPS.Lat == nil || p.GPS.Lon == nil || !validPos(*p.GPS.Lat, *p.GPS.Lon) {
 		return Reception{}, ErrNoPosition
 	}
+	rxAt, err := parseRxAt(p.Timestamp, ingestedAt)
+	if err != nil {
+		return Reception{}, err
+	}
 	return Reception{
 		HunterPubkey: strings.ToLower(p.OriginID),
 		HunterName:   p.Origin,
-		RxAt:         p.Timestamp,
+		RxAt:         rxAt,
 		IngestedAt:   ingestedAt,
 		SNR:          p.SNR,
 		RSSI:         p.RSSI,
@@ -185,19 +203,15 @@ func ParseObs(topic string, body []byte, ingestedAt, source string) (Reception, 
 	if o.RSSI == nil || o.SNR == nil {
 		return Reception{}, ErrNoSignal
 	}
-	ing, err := time.Parse(time.RFC3339, ingestedAt)
+	rxAt, err := parseRxAt(o.RxAt, ingestedAt)
 	if err != nil {
 		return Reception{}, err
-	}
-	rx, err := time.Parse(time.RFC3339Nano, o.RxAt)
-	if err != nil || rx.After(ing.Add(maxRxAtAhead)) {
-		return Reception{}, ErrBadRxAt
 	}
 	raw := strings.ToLower(o.Raw)
 	c := meshpacket.Classify(raw)
 	return Reception{
 		HunterPubkey: strings.ToLower(o.OriginID),
-		RxAt:         rx.UTC().Format(rxAtLayout),
+		RxAt:         rxAt,
 		IngestedAt:   ingestedAt,
 		SNR:          *o.SNR,
 		RSSI:         int(math.Round(*o.RSSI)),

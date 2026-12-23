@@ -73,7 +73,7 @@ func TestHandleEmptyRaw(t *testing.T) {
 	if len(f.got) != 0 {
 		t.Fatalf("Insert should not be called")
 	}
-	if len(f.raws) != 1 || f.raws[0].err != "missing raw or rx_at" {
+	if len(f.raws) != 1 || f.raws[0].err != "missing raw" {
 		t.Fatalf("unexpected raws: %+v", f.raws)
 	}
 }
@@ -175,7 +175,7 @@ func TestHandleObsDeadLettersAnUnusableObs(t *testing.T) {
 	if len(f.got) != 0 {
 		t.Fatalf("Insert should not be called: %+v", f.got)
 	}
-	if len(f.raws) != 2 || !strings.HasPrefix(f.raws[0].err, "parse: ") || f.raws[1].err != "missing raw or rx_at" {
+	if len(f.raws) != 2 || !strings.HasPrefix(f.raws[0].err, "parse: ") || f.raws[1].err != "missing raw" {
 		t.Fatalf("want parse and missing-raw dead letters, got %+v", f.raws)
 	}
 }
@@ -195,6 +195,19 @@ func TestHandleDropsAnOversizedMessage(t *testing.T) {
 		}
 		if n := len(f.got) + len(f.raws); n != 0 {
 			t.Errorf("%s: %d rows stored, want 0", c.name, n)
+		}
+	}
+}
+
+func TestHandleDeadLettersAnUnusableTime(t *testing.T) {
+	for _, at := range []string{"9999-01-01T00:00:00.000Z", "yesterday", ""} {
+		f := &fake{}
+		body := []byte(`{"origin_id":"aa","timestamp":"` + at + `","raw":"00","gps":{"lat":1,"lon":2}}`)
+		if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" }); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.got) != 0 || len(f.raws) != 1 || !strings.Contains(f.raws[0].err, "time") {
+			t.Errorf("%q: stored %d, dead letters %+v", at, len(f.got), f.raws)
 		}
 	}
 }

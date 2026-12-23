@@ -42,8 +42,8 @@ func handle(s Store, topic string, body []byte, now func() string,
 	if err != nil {
 		return deadLetter(s, topic, body, ts, "parse: "+err.Error())
 	}
-	if r.Raw == "" || r.RxAt == "" {
-		return deadLetter(s, topic, body, ts, "missing raw or rx_at")
+	if r.Raw == "" {
+		return deadLetter(s, topic, body, ts, "missing raw")
 	}
 	if ierr := s.Insert(r); ierr != nil {
 		if rerr := s.InsertRaw(topic, string(body), ts, "insert: "+ierr.Error()); rerr != nil {

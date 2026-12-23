@@ -135,11 +135,13 @@ func degradeFilter(f store.Filter, a Auth, ps auth.Pseudonyms, now time.Time) st
 	return resolveHunterFilter(applyGuestWindowCap(f, now), a, ps)
 }
 
-// applyGuestWindowCap forces the 24h window + 500-row cap onto f and widens its
-// box to whole snap cells (used for any view of a sub-member caller that isn't
-// their own full-history data).
+// applyGuestWindowCap forces the 24h window (which ends as far ahead as
+// ingest accepts, so rows from the future stay out) + 500-row cap onto f and
+// widens its box to whole snap cells (used for any view of a sub-member caller
+// that isn't their own full-history data).
 func applyGuestWindowCap(f store.Filter, now time.Time) store.Filter {
 	if f.From == "" || f.From < windowFrom(now) { f.From = windowFrom(now) }
+	if to := now.Add(store.MaxRxAtAhead).UTC().Format(time.RFC3339); f.To == "" || f.To > to { f.To = to }
 	if f.Limit <= 0 || f.Limit > guestPointCap { f.Limit = guestPointCap }
 	return snapBBox(f)
 }
