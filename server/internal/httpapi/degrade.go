@@ -17,6 +17,23 @@ const (
 
 func snap(x float64) float64 { return math.Round(x/guestSnapDeg) * guestSnapDeg }
 
+// snapBBox widens the box to whole snap cells. The query compares exact
+// coordinates, so a box edge inside a cell would tell the caller on which side
+// of it a snapped row really stands. Widened, a row is in when its snapped
+// coordinate is, which the caller is served anyway.
+func snapBBox(f store.Filter) store.Filter {
+	if !f.HasBBox {
+		return f
+	}
+	f.MinLat, f.MaxLat = snap(f.MinLat)-guestSnapDeg/2, snap(f.MaxLat)+guestSnapDeg/2
+	f.MinLon, f.MaxLon = snap(f.MinLon)-guestSnapDeg/2, snap(f.MaxLon)+guestSnapDeg/2
+	return f
+}
+
+func inBBox(f store.Filter, p store.Point) bool {
+	return !f.HasBBox || (p.Lat >= f.MinLat && p.Lat <= f.MaxLat && p.Lon >= f.MinLon && p.Lon <= f.MaxLon)
+}
+
 func windowFrom(now time.Time) string {
 	return now.Add(-guestWindow).UTC().Format(time.RFC3339)
 }

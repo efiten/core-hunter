@@ -133,12 +133,13 @@ func degradeFilter(f store.Filter, a Auth, ps auth.Pseudonyms, now time.Time) st
 	return resolveHunterFilter(applyGuestWindowCap(f, now), a, ps)
 }
 
-// applyGuestWindowCap forces the 24h window + 500-row cap onto f (used for
-// any view of a sub-member caller that isn't their own full-history data).
+// applyGuestWindowCap forces the 24h window + 500-row cap onto f and widens its
+// box to whole snap cells (used for any view of a sub-member caller that isn't
+// their own full-history data).
 func applyGuestWindowCap(f store.Filter, now time.Time) store.Filter {
 	if f.From == "" || f.From < windowFrom(now) { f.From = windowFrom(now) }
 	if f.Limit <= 0 || f.Limit > guestPointCap { f.Limit = guestPointCap }
-	return f
+	return snapBBox(f)
 }
 
 func pubkeyForOrdinal(ps auth.Pseudonyms, n int) string {
@@ -256,6 +257,7 @@ func RegisterRoutes(mux *http.ServeMux, s *store.Store, ignore []string, cs *sto
 		// `sub`: a hunter filtered to their own companion is exact by contract,
 		// real name included.
 		anon := false
+		asked := f
 		if sub {
 			ord, _ := s.HunterOrdinals()
 			ps = auth.Pseudonyms(ord)
@@ -275,6 +277,7 @@ func RegisterRoutes(mux *http.ServeMux, s *store.Store, ignore []string, cs *sto
 				// cell. /api/points keeps its own clamp (applyGuestWindowCap) --
 				// an all-time points scatter is both less legible and more
 				// identifying than the hex.
+				f = snapBBox(f)
 			}
 		}
 		f.Limit = heatmapCap
@@ -283,7 +286,13 @@ func RegisterRoutes(mux *http.ServeMux, s *store.Store, ignore []string, cs *sto
 		if sub {
 			own := map[string]bool{}
 			for _, c := range a.Companions { own[c] = true }
-			pts = degradePoints(pts, ps, own)
+			// The caller's own rows are served exactly, so they keep the box
+			// as it was asked for.
+			kept := pts[:0]
+			for _, p := range pts {
+				if !own[p.HunterPubkey] || inBBox(asked, p) { kept = append(kept, p) }
+			}
+			pts = degradePoints(kept, ps, own)
 		}
 		coversFrom := ""
 		if trunc { coversFrom = oldestRxAt(pts) }
