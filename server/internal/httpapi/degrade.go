@@ -42,17 +42,22 @@ func windowFrom(now time.Time) string {
 // upstream (done in the query), then snaps coords and swaps hunter id/name for a
 // pseudonym. own = set of the caller's companion pubkeys (nil for guest).
 func degradePoints(pts []store.Point, ps auth.Pseudonyms, own map[string]bool) []store.Point {
-	out := make([]store.Point, len(pts))
-	for i, p := range pts {
+	out := make([]store.Point, 0, len(pts))
+	for _, p := range pts {
 		if own[p.HunterPubkey] {
-			out[i] = p
+			out = append(out, p)
+			continue
+		}
+		// Off the globe: stored before ingest checked this. Snapping one can
+		// give Inf, which JSON cannot carry and which would fail the whole answer.
+		if math.Abs(p.Lat) > 90 || math.Abs(p.Lon) > 180 {
 			continue
 		}
 		p.Lat = snap(p.Lat)
 		p.Lon = snap(p.Lon)
 		p.HunterName = ps.Name(p.HunterPubkey)
 		p.HunterPubkey = ps.Token(p.HunterPubkey)
-		out[i] = p
+		out = append(out, p)
 	}
 	return out
 }

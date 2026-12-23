@@ -271,11 +271,17 @@ func (s *Store) Insert(r Reception) error {
 	return err
 }
 
+// rawMessagesKeep is how many dead letters are kept, the newest ones.
+var rawMessagesKeep = 10000
+
 func (s *Store) InsertRaw(topic, payload, receivedAt, errMsg string) error {
-	_, err := s.db.Exec(
+	if _, err := s.db.Exec(
 		`INSERT INTO raw_messages (topic, payload, received_at, error) VALUES (?,?,?,?)`,
 		topic, payload, receivedAt, errMsg,
-	)
+	); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM raw_messages WHERE id <= (SELECT max(id) FROM raw_messages) - ?`, rawMessagesKeep)
 	return err
 }
 

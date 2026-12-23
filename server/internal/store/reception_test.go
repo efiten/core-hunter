@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -409,5 +410,35 @@ func TestParseObsNormalizesRxAt(t *testing.T) {
 	}
 	if err := at("2026-11-25T10:00:00Z", "garbage"); err == nil {
 		t.Fatal("bad ingestedAt accepted")
+	}
+}
+
+func TestPositionOffTheGlobeIsRefused(t *testing.T) {
+	const pk = "aa"
+	for _, c := range []struct{ lat, lon string }{{"1e307", "4"}, {"91", "4"}, {"51", "-181"}} {
+		_, err := ParsePayload("meshcore/hunter/"+pk+"/packets", []byte(`{"origin_id":"`+pk+`","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lat":`+c.lat+`,"lon":`+c.lon+`}}`), "2026-12-01T10:00:01Z")
+		if !errors.Is(err, ErrNoPosition) {
+			t.Errorf("site %s,%s: got %v, want ErrNoPosition", c.lat, c.lon, err)
+		}
+		_, err = ParseObs("meshcore/hunter/"+pk+"/wardriver/obs", []byte(`{"origin_id":"`+pk+`","rx_at":"2026-12-01T10:00:00.000Z","raw":"00","RSSI":-90,"SNR":1,"pos":{"lat":`+c.lat+`,"lon":`+c.lon+`}}`), "2026-12-01T10:00:01Z", "x")
+		if !errors.Is(err, ErrNoPosition) {
+			t.Errorf("obs %s,%s: got %v, want ErrNoPosition", c.lat, c.lon, err)
+		}
+	}
+}
+
+func TestRawMessagesAreCapped(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	defer func(n int) { rawMessagesKeep = n }(rawMessagesKeep)
+	rawMessagesKeep = 10
+	for i := 0; i < 25; i++ {
+		st.InsertRaw("t", strconv.Itoa(i), "now", "x")
+	}
+	var n int
+	var first string
+	st.db.QueryRow(`SELECT count(*), min(CAST(payload AS INTEGER)) FROM raw_messages`).Scan(&n, &first)
+	if n != 10 || first != "15" {
+		t.Fatalf("%d rows from %s, want the newest 10, from 15", n, first)
 	}
 }
