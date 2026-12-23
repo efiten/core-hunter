@@ -32,11 +32,11 @@ func (f *fake) InsertRaw(topic, payload, ts, errMsg string) error {
 
 func TestHandleInsertsParsedReception(t *testing.T) {
 	f := &fake{}
-	body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
-	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "now" }); err != nil {
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
+	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" }); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if len(f.got) != 1 || f.got[0].Hops != 2 || f.got[0].IngestedAt != "now" {
+	if len(f.got) != 1 || f.got[0].Hops != 2 || f.got[0].IngestedAt != "2026-12-01T10:00:01Z" {
 		t.Fatalf("bad reception: %+v", f.got)
 	}
 }
@@ -44,7 +44,7 @@ func TestHandleInsertsParsedReception(t *testing.T) {
 func TestHandleParseFailure(t *testing.T) {
 	f := &fake{}
 	body := []byte(`not json`)
-	err := Handle(f, "topic/x", body, func() string { return "ts" })
+	err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" })
 	if err != nil {
 		t.Fatalf("Handle should return nil (data safe in raw): %v", err)
 	}
@@ -65,8 +65,8 @@ func TestHandleParseFailure(t *testing.T) {
 func TestHandleEmptyRaw(t *testing.T) {
 	f := &fake{}
 	// valid JSON but missing "raw" field
-	body := []byte(`{"origin_id":"aa","timestamp":"t","hops":0,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
-	err := Handle(f, "topic/x", body, func() string { return "ts" })
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","hops":0,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
+	err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" })
 	if err != nil {
 		t.Fatalf("Handle should return nil: %v", err)
 	}
@@ -81,8 +81,8 @@ func TestHandleEmptyRaw(t *testing.T) {
 func TestHandleInsertFailure(t *testing.T) {
 	insErr := errors.New("db full")
 	f := &fake{insErr: insErr}
-	body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
-	err := Handle(f, "topic/x", body, func() string { return "ts" })
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","hops":2,"is_direct":false,"gps":{"lat":1,"lon":2}}`)
+	err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" })
 	if err != insErr {
 		t.Fatalf("Handle should surface insert error, got %v", err)
 	}
@@ -97,8 +97,8 @@ func TestHandleInsertFailure(t *testing.T) {
 // #346: a payload with no position is dead-lettered rather than stored at 0,0.
 func TestHandleDeadLettersAPayloadWithoutAPosition(t *testing.T) {
 	f := &fake{}
-	body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","hops":0,"is_direct":true}`)
-	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "now" }); err != nil {
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","hops":0,"is_direct":true}`)
+	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" }); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	if len(f.got) != 0 {
@@ -120,8 +120,8 @@ func TestHandleLogsWhatItDeadLetters(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 
 	f := &fake{}
-	body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","hops":0,"is_direct":true}`)
-	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "now" }); err != nil {
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","hops":0,"is_direct":true}`)
+	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" }); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	out := buf.String()
@@ -136,8 +136,8 @@ func TestHandleLogsNothingForAGoodPayload(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 
 	f := &fake{}
-	body := []byte(`{"origin_id":"aa","timestamp":"t","raw":"00","gps":{"lat":1,"lon":2}}`)
-	if err := Handle(f, "t", body, func() string { return "now" }); err != nil {
+	body := []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00.000Z","raw":"00","gps":{"lat":1,"lon":2}}`)
+	if err := Handle(f, "meshcore/hunter/aa/packets", body, func() string { return "2026-12-01T10:00:01Z" }); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	if buf.Len() != 0 {

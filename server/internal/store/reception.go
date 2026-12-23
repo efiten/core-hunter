@@ -32,12 +32,13 @@ func validPos(lat, lon float64) bool {
 	return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
 }
 
-// ErrOriginNotTopic is returned for an obs whose origin_id is empty or differs
+// ErrOriginNotTopic is returned for a message whose origin_id is empty or differs
 // from the pubkey segment of its topic, or whose topic is not
-// meshcore/<label>/<pubkey>/wardriver/obs. The broker authenticates the topic,
+// meshcore/hunter/<pubkey>/packets on our own broker or
+// meshcore/<label>/<pubkey>/wardriver/obs on an extra one. The broker authenticates the topic,
 // not the body, so origin_id is only a claim: a publisher could otherwise file
 // receptions under another hunter's key.
-var ErrOriginNotTopic = errors.New("obs origin_id does not match its topic")
+var ErrOriginNotTopic = errors.New("origin_id does not match its topic")
 
 // ErrBadRxAt is returned for an obs whose rx_at does not parse as RFC 3339 or
 // lies more than maxRxAtAhead after the ingest time. Every time filter compares
@@ -112,6 +113,11 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 	var p payload
 	if err := json.Unmarshal(body, &p); err != nil {
 		return Reception{}, err
+	}
+	seg := strings.Split(topic, "/")
+	if len(seg) != 4 || seg[0] != "meshcore" || seg[1] != "hunter" || seg[3] != "packets" ||
+		p.OriginID == "" || !strings.EqualFold(p.OriginID, seg[2]) {
+		return Reception{}, ErrOriginNotTopic
 	}
 	if p.GPS == nil || p.GPS.Lat == nil || p.GPS.Lon == nil || !validPos(*p.GPS.Lat, *p.GPS.Lon) {
 		return Reception{}, ErrNoPosition
