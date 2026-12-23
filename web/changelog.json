@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-23-reset-signs-out",
+    "date": "2026-12-23",
+    "where": "both",
+    "title": "A password reset signs out your other devices",
+    "body": "Everywhere you were logged in, you log in again with the new password. A login also ends after 180 days."
+  },
+  {
     "id": "2026-11-25-dutchmeshcore-wardrive-on-map",
     "date": "2026-11-25",
     "where": "map",

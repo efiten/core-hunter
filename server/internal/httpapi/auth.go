@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -50,6 +51,9 @@ type ctxKey int
 
 const authCtxKey ctxKey = 0
 
+// maxSessionAge bounds a session from its creation, however often it slides.
+const maxSessionAge = 180 * 24 * time.Hour
+
 // ResolveAuth reads the ch_session cookie, looks up session+user per request,
 // and returns the caller's Auth (Guest on any miss/disabled). It also slides
 // a remember-me session's expiry when more than halfway elapsed.
@@ -64,6 +68,9 @@ func ResolveAuth(s *store.Store, r *http.Request, now time.Time) (Auth, bool) {
 	}
 	// expiry check (RFC3339 lexical compare is valid for UTC 'Z' timestamps)
 	if sess.ExpiresAt <= now.UTC().Format(time.RFC3339) {
+		return Guest(), false
+	}
+	if created, err := time.Parse(time.RFC3339, sess.CreatedAt); err != nil || now.Sub(created) > maxSessionAge {
 		return Guest(), false
 	}
 	u, err := s.UserByID(sess.UserID)
@@ -409,6 +416,9 @@ func (h *AuthAPI) Reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Store.SetPassword(tok.UserID, pwHash)
+	if err := h.Store.DeleteSessionsForUser(tok.UserID); err != nil {
+		log.Printf("reset: sessions of user %d not ended: %v", tok.UserID, err)
+	}
 	// only a set_password token activates a pending invited account; a
 	// reset-purpose token must never flip status on its own
 	if tok.Purpose == "set_password" {
