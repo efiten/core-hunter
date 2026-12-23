@@ -9,6 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"errors"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -450,5 +454,120 @@ func TestEnableEndsSessionsFromBeforeTheDisable(t *testing.T) {
 	(&AdminAPI{Store: st}).UserPatch(w, adminReq("PATCH", "/api/admin/users/"+itoa(uid), `{"status":"active"}`, Auth{UserID: 99, Role: "admin"}))
 	if a, _ := ResolveAuth(st, old, time.Now()); w.Code != 204 || a.Role != "guest" {
 		t.Errorf("status %d, role %s: the old session must not come back", w.Code, a.Role)
+	}
+}
+
+// An address is not checked at registration, so the mail one address can get
+// is bounded, over all accounts that name it.
+func TestResetMailIsLimitedPerAddress(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	h.Limiter = auth.NewRateLimiter(100, time.Minute)
+	fm := &fakeMailer{}
+	h.Mailer = fm
+	st.CreateUser("one", "v@example.org", "h", "hunter", "active")
+	st.CreateUser("two", "V@example.org", "h", "hunter", "active")
+	st.CreateUser("three", "w@example.org", "h", "hunter", "active")
+	ask := func(id string) bool {
+		fm.lastToken = ""
+		w := httptest.NewRecorder()
+		h.ResetRequest(w, postJSON("/api/auth/reset-request", `{"identifier":"`+id+`"}`))
+		if w.Code != 204 {
+			t.Fatalf("%s: %d, the answer must not tell", id, w.Code)
+		}
+		return fm.lastToken != ""
+	}
+	if !ask("one") || ask("one") || ask("two") || !ask("three") {
+		t.Fatal("want one mail for v@, none for the repeats, and one for w@")
+	}
+}
+
+// Naming someone's address on a second account must not cost them their mail.
+func TestResetMailOfTheFirstAccountIsNotBlockedByAnother(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	fm := &fakeMailer{}
+	h.Mailer = fm
+	st.CreateUser("owner", "v@example.org", "h", "hunter", "active")
+	st.CreateUser("other", "V@example.org", "h", "hunter", "active")
+	for _, id := range []string{"other", "owner"} {
+		fm.lastToken = ""
+		h.ResetRequest(httptest.NewRecorder(), postJSON("/api/auth/reset-request", `{"identifier":"`+id+`"}`))
+		if fm.lastToken == "" {
+			t.Errorf("%s: no mail", id)
+		}
+	}
+}
+
+func TestResetMailComesAgainAfterTheWindow(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+	uid, _ := st.CreateUser("one", "v@example.org", "h", "hunter", "active")
+	h := &AuthAPI{Store: st}
+	t0 := time.Now()
+	for i, c := range []struct {
+		after time.Duration
+		want  bool
+	}{{0, true}, {resetMailEvery - time.Minute, false}, {resetMailEvery + time.Minute, true}} {
+		if got := h.newResetMailToken("tok"+itoa(int64(i)), uid, "v@example.org", t0.Add(c.after)); got != c.want {
+			t.Errorf("after %v: got %v, want %v", c.after, got, c.want)
+		}
+	}
+}
+
+func TestResetMailIsLimitedForParallelRequests(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := &AuthAPI{Store: st}
+	for round := 0; round < 10; round++ {
+		mail := "v" + itoa(int64(round)) + "@example.org"
+		uid, _ := st.CreateUser("u"+itoa(int64(round)), mail, "h", "hunter", "active")
+		var sent atomic.Int32
+		var wg sync.WaitGroup
+		for i := 0; i < 30; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if h.newResetMailToken(mail+itoa(int64(i)), uid, mail, time.Now()) {
+					sent.Add(1)
+				}
+			}()
+		}
+		wg.Wait()
+		if n := sent.Load(); n != 1 {
+			t.Fatalf("round %d: %d tokens, want 1", round, n)
+		}
+	}
+}
+
+type failingMailer struct {
+	fakeMailer
+	fail bool
+}
+
+func (f *failingMailer) SendReset(to, token string) error {
+	if f.fail {
+		return errors.New("smtp down")
+	}
+	return f.fakeMailer.SendReset(to, token)
+}
+
+func TestResetMailThatFailedCanBeAskedAgain(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	fm := &failingMailer{fail: true}
+	h.Mailer = fm
+	st.CreateUser("one", "v@example.org", "h", "hunter", "active")
+	ask := func() {
+		h.ResetRequest(httptest.NewRecorder(), postJSON("/api/auth/reset-request", `{"identifier":"one"}`))
+	}
+	ask()
+	fm.fail = false
+	ask()
+	if fm.lastToken == "" {
+		t.Fatal("no mail on the retry")
 	}
 }
