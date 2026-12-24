@@ -24,13 +24,20 @@ async function submit(ev) {
     err.hidden = false
     return
   }
-  const r = await fetch(`${API_BASE}/api/auth/reset`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(buildResetBody(token, pw)),
-  })
+  let r
+  try {
+    r = await fetch(`${API_BASE}/api/auth/reset`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(buildResetBody(token, pw)),
+    })
+  } catch {
+    r = new Response(null, { status: 503 })
+  }
   if (r.status === 204) { ok.hidden = false } else {
     const j = await r.json().catch(() => ({}))
-    err.textContent = j.error === 'password_too_short' ? 'Password must be at least 10 characters.' : 'Invalid or expired link.'
+    err.textContent = j.error === 'password_too_short' ? 'Password must be at least 10 characters.'
+      : r.status === 500 ? 'The password was not changed. Try again.'
+      : r.status > 500 ? 'No answer from the server. Try to log in with the new password, or try again.' : 'Invalid or expired link.'
     err.hidden = false
   }
 }

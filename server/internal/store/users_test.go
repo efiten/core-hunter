@@ -46,13 +46,6 @@ func TestUserCRUD(t *testing.T) {
 	if u2.Role != "member" || u2.Status != "disabled" {
 		t.Fatalf("role/status not updated: %+v", u2)
 	}
-	if err := st.SetPassword(id, "hash2"); err != nil {
-		t.Fatalf("setpassword: %v", err)
-	}
-	u3, _ := st.UserByID(id)
-	if u3.PasswordHash != "hash2" {
-		t.Fatalf("password not updated: %+v", u3)
-	}
 	list, _ := st.ListUsers()
 	if len(list) != 1 {
 		t.Fatalf("listusers want 1 got %d", len(list))
@@ -131,26 +124,40 @@ func TestSessions(t *testing.T) {
 	}
 }
 
-func TestTokensConsumeOnce(t *testing.T) {
+func TestResetPasswordUsesATokenOnce(t *testing.T) {
 	st, _ := Open(":memory:")
 	defer st.Close()
-	uid, _ := st.CreateUser("alice", "a@x.eu", "h", "hunter", "active")
-	st.CreateToken("tk1", uid, "reset", "2026-08-01T00:00:00Z")
 	now := "2026-07-10T00:00:00Z"
-	tok, _ := st.ConsumeToken("tk1", "reset", now, now)
-	if tok == nil || tok.UserID != uid {
-		t.Fatalf("first consume should work: %+v", tok)
-	}
-	if again, _ := st.ConsumeToken("tk1", "reset", now, now); again != nil {
-		t.Fatal("second consume must fail (already used)")
-	}
-	st.CreateToken("tk2", uid, "reset", "2026-07-05T00:00:00Z") // already expired vs now
-	if exp, _ := st.ConsumeToken("tk2", "reset", now, now); exp != nil {
-		t.Fatal("expired token must not consume")
-	}
-	st.CreateToken("tk3", uid, "set_password", "2026-08-01T00:00:00Z")
-	if wrong, _ := st.ConsumeToken("tk3", "reset", now, now); wrong != nil {
-		t.Fatal("purpose mismatch must not consume")
+	for _, c := range []struct {
+		purpose, expires, status string
+		ok                       bool
+		after                    string
+	}{
+		{"reset", "2026-08-01T00:00:00Z", "active", true, "active"},
+		{"reset", "2026-08-01T00:00:00Z", "pending", true, "pending"},
+		{"reset", "2026-08-01T00:00:00Z", "disabled", true, "disabled"},
+		{"set_password", "2026-08-01T00:00:00Z", "pending", true, "active"},
+		{"set_password", "2026-08-01T00:00:00Z", "disabled", true, "disabled"},
+		{"reset", "2026-07-05T00:00:00Z", "active", false, "active"},
+		{"other", "2026-08-01T00:00:00Z", "active", false, "active"},
+	} {
+		name := c.purpose + c.expires + c.status
+		uid, _ := st.CreateUser(name, "", "old", "hunter", c.status)
+		st.CreateToken(name, uid, c.purpose, c.expires)
+		if ok, _ := st.TokenUsable(name, now); ok != c.ok {
+			t.Errorf("%s: usable %v", name, ok)
+		}
+		got, err := st.ResetPassword(name, now, "new")
+		if err != nil || (got == uid) != c.ok || (!c.ok && got != 0) {
+			t.Errorf("%s: got user %d, %v", name, got, err)
+		}
+		u, _ := st.UserByID(uid)
+		if (u.PasswordHash == "new") != c.ok || u.Status != c.after {
+			t.Errorf("%s: got %+v", name, u)
+		}
+		if again, _ := st.ResetPassword(name, now, "newer"); again != 0 {
+			t.Errorf("%s: used twice", name)
+		}
 	}
 }
 

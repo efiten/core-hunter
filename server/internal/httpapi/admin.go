@@ -130,15 +130,13 @@ func (h *AdminAPI) UserPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.Store.SetRoleStatus(id, newRole, newStatus); err != nil {
+	set := h.Store.SetRoleStatus
+	if newStatus != "active" || u.Status != "active" {
+		set = h.Store.SetRoleStatusEndSessions
+	}
+	if err := set(id, newRole, newStatus); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
-	}
-	if newStatus != "active" || u.Status != "active" {
-		if err := h.Store.DeleteSessionsForUser(id); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
 	}
 	h.Store.AddAudit(AuthOf(r).UserID, "user_patch", u.Username, clientIP(r), newRole+"/"+newStatus)
 	// Say so, when we can (#530). Both surfaces promise that an admin verifies

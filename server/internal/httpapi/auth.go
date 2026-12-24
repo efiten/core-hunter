@@ -418,12 +418,12 @@ func (h *AuthAPI) Reset(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	hash := auth.HashToken(in.Token)
-	// accept either purpose (reset OR set_password) on the same consume path
-	tok, _ := h.Store.ConsumeToken(hash, "reset", now, now)
-	if tok == nil {
-		tok, _ = h.Store.ConsumeToken(hash, "set_password", now, now)
-	}
-	if tok == nil {
+	// Before the password is hashed: that is slow, and anyone can ask.
+	if ok, err := h.Store.TokenUsable(hash, now); err != nil {
+		log.Printf("reset: token not read: %v", err)
+		writeErr(w, 500, "reset_error")
+		return
+	} else if !ok {
 		writeErr(w, 400, "invalid_token")
 		return
 	}
@@ -432,18 +432,17 @@ func (h *AuthAPI) Reset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "hash_error")
 		return
 	}
-	h.Store.SetPassword(tok.UserID, pwHash)
-	if err := h.Store.DeleteSessionsForUser(tok.UserID); err != nil {
-		log.Printf("reset: sessions of user %d not ended: %v", tok.UserID, err)
+	uid, err := h.Store.ResetPassword(hash, now, pwHash)
+	if err != nil {
+		log.Printf("reset: password not set: %v", err)
+		writeErr(w, 500, "reset_error")
+		return
 	}
-	// only a set_password token activates a pending invited account; a
-	// reset-purpose token must never flip status on its own
-	if tok.Purpose == "set_password" {
-		if u, _ := h.Store.UserByID(tok.UserID); u != nil && u.Status == "pending" {
-			h.Store.SetRoleStatus(u.ID, u.Role, "active")
-		}
+	if uid == 0 {
+		writeErr(w, 400, "invalid_token")
+		return
 	}
-	h.Store.AddAudit(tok.UserID, "password_reset", "", clientIP(r), "")
+	h.Store.AddAudit(uid, "password_reset", "", clientIP(r), "")
 	w.WriteHeader(204)
 }
 

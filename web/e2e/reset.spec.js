@@ -39,3 +39,19 @@ test('server-reported too-short password shows the same message', async ({ page 
   await expect(page.locator('#rp-error')).toBeVisible()
   await expect(page.locator('#rp-error')).toContainText(/at least 10 characters/i)
 })
+
+test('a server error does not blame the link', async ({ page }) => {
+  await page.route('**/api/auth/reset', r => r.fulfill({ status: 500, json: { error: 'reset_error' } }))
+  await page.goto('/reset.html?token=abc123')
+  await page.fill('#rp-pass', 'longenoughpassword')
+  await page.click('#reset-form button[type=submit]')
+  await expect(page.locator('#rp-error')).toHaveText('The password was not changed. Try again.')
+})
+
+test('no answer does not claim that nothing changed', async ({ page }) => {
+  await page.route('**/api/auth/reset', r => r.abort())
+  await page.goto('/reset.html?token=abc123')
+  await page.fill('#rp-pass', 'longenoughpassword')
+  await page.click('#reset-form button[type=submit]')
+  await expect(page.locator('#rp-error')).toContainText('No answer from the server')
+})

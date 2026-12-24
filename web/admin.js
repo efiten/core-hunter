@@ -58,8 +58,10 @@ function addRowActions(cell, u) {
 }
 
 async function patchUser(id, body) {
-  const r = await api(`/api/admin/users/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const r = await api(`/api/admin/users/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => ({ ok: false }))
   if (r.status === 409) { alert('Refused: would leave no active admin.'); return }
+  if (r.status === 401 || r.status === 403) { alert('The account was not changed. Log in as admin again.'); return }
+  if (!r.ok) alert(r.status >= 400 && r.status <= 500 ? 'The account was not changed. Try again.' : 'No answer from the server. Reload the page and check the list.')
   await loadUsers()
 }
 async function resetMail(username) {

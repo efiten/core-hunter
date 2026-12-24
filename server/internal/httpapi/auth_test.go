@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
-	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -569,5 +570,119 @@ func TestResetMailThatFailedCanBeAskedAgain(t *testing.T) {
 	ask()
 	if fm.lastToken == "" {
 		t.Fatal("no mail on the retry")
+	}
+}
+
+// brokenSessions makes ending sessions fail until the returned func is called.
+func brokenSessions(t *testing.T) (*store.Store, func()) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "x.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER nodel BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT,'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	return st, func() {
+		if _, err := db.Exec(`DROP TRIGGER nodel`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func patchStatus(st *store.Store, uid int64, status string) int {
+	w := httptest.NewRecorder()
+	(&AdminAPI{Store: st}).UserPatch(w, adminReq("PATCH", "/api/admin/users/"+itoa(uid), `{"status":"`+status+`"}`, Auth{UserID: 99, Role: "admin"}))
+	return w.Code
+}
+
+// When the sessions cannot be ended the status stays too, so that asking again
+// does the whole thing.
+func TestStatusChangeThatCannotEndSessionsCanBeRepeated(t *testing.T) {
+	for _, c := range []struct{ from, to string }{{"active", "disabled"}, {"disabled", "active"}} {
+		st, repair := brokenSessions(t)
+		uid, _ := st.CreateUser("alice", "", "h", "member", c.from)
+		old := sessionFor(st, uid)
+		if code := patchStatus(st, uid, c.to); code != 500 {
+			t.Errorf("to %s: got %d, want 500", c.to, code)
+		}
+		if u, _ := st.UserByID(uid); u.Status != c.from {
+			t.Errorf("to %s: status is %s after the failure", c.to, u.Status)
+		}
+		repair()
+		if code := patchStatus(st, uid, c.to); code != 204 {
+			t.Errorf("to %s: retry got %d", c.to, code)
+		}
+		if a, _ := ResolveAuth(st, old, time.Now()); a.Role != "guest" {
+			t.Errorf("to %s: the old session is still %s after the retry", c.to, a.Role)
+		}
+	}
+}
+
+func TestDisableRemovesTheSessions(t *testing.T) {
+	_, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
+	st.CreateSession("s1", uid, true, "2099-01-01T00:00:00Z", "")
+	if code := patchStatus(st, uid, "disabled"); code != 204 {
+		t.Fatalf("got %d", code)
+	}
+	if se, _ := st.SessionByTokenHash("s1"); se != nil {
+		t.Error("the session is still stored")
+	}
+}
+
+func TestRoleChangeKeepsTheSessions(t *testing.T) {
+	_, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
+	s := sessionFor(st, uid)
+	w := httptest.NewRecorder()
+	(&AdminAPI{Store: st}).UserPatch(w, adminReq("PATCH", "/api/admin/users/"+itoa(uid), `{"role":"member"}`, Auth{UserID: 99, Role: "admin"}))
+	if a, _ := ResolveAuth(st, s, time.Now()); w.Code != 204 || a.Role != "member" {
+		t.Errorf("got %d, session is %s", w.Code, a.Role)
+	}
+}
+
+// The link is used up only by a reset that happened.
+func TestResetThatFailedCanBeRepeatedWithTheSameLink(t *testing.T) {
+	for _, c := range []struct{ purpose, before, after string }{{"reset", "active", "active"}, {"set_password", "pending", "active"}} {
+		st, repair := brokenSessions(t)
+		h := &AuthAPI{Store: st}
+		uid, _ := st.CreateUser("alice", "", "old", "member", c.before)
+		old := sessionFor(st, uid)
+		raw, hash, _ := newResetToken()
+		st.CreateToken(hash, uid, c.purpose, "2099-01-01T00:00:00Z")
+		reset := func() int {
+			w := httptest.NewRecorder()
+			h.Reset(w, postJSON("/api/auth/reset", `{"token":"`+raw+`","new_password":"correcthorse"}`))
+			return w.Code
+		}
+		if code := reset(); code != 500 {
+			t.Errorf("%s: got %d, want 500", c.purpose, code)
+		}
+		if u, _ := st.UserByID(uid); u.PasswordHash != "old" || u.Status != c.before {
+			t.Errorf("%s: changed by a reset that failed: %+v", c.purpose, u)
+		}
+		repair()
+		if code := reset(); code != 204 {
+			t.Errorf("%s: retry got %d", c.purpose, code)
+		}
+		if u, _ := st.UserByID(uid); !auth.CheckPassword(u.PasswordHash, "correcthorse") || u.Status != c.after {
+			t.Errorf("%s: after the retry: %+v", c.purpose, u)
+		}
+		if a, _ := ResolveAuth(st, old, time.Now()); a.Role != "guest" {
+			t.Errorf("%s: the old session is still there", c.purpose)
+		}
+		if code := reset(); code != 400 {
+			t.Errorf("%s: the link worked twice: %d", c.purpose, code)
+		}
 	}
 }
