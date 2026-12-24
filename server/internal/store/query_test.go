@@ -329,3 +329,42 @@ func TestOriginOnlyUsesTheTimeWindow(t *testing.T) {
 		}
 	}
 }
+
+// Nor for a box: the latitude index would read the box's whole history.
+func TestOriginOnlyWithABoxUsesTheTimeWindow(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, to := range []string{"2026-12-02T00:00:00Z", ""} {
+		t.Run("to "+to, func(t *testing.T) { originPlanUsesTime(t, st, to) })
+	}
+}
+
+func originPlanUsesTime(t *testing.T, st *Store, to string) {
+	w, args := Filter{OriginOnly: true, From: "2026-12-01T00:00:00Z", To: to,
+		HasBBox: true, MinLat: 51, MaxLat: 52, MinLon: 4, MaxLon: 5}.where()
+	rows, err := st.db.Query(`EXPLAIN QUERY PLAN SELECT id FROM hunter_receptions WHERE `+w+` ORDER BY rx_at DESC LIMIT 501`, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	reads := 0
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, " hunter_receptions") {
+			reads++
+			if !strings.Contains(detail, "idx_recv_rxat") {
+				t.Errorf("not limited by the time window: %s", detail)
+			}
+		}
+	}
+	if reads != 2 {
+		t.Errorf("%d reads of the table in the plan, want 2", reads)
+	}
+}
