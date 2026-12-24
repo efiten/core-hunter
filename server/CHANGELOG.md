@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.12.1](https://github.com/efiten/core-hunter/compare/server-v1.12.0...server-v1.12.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **server:** bound the audit log and keep failed logins from hiding events ([#792](https://github.com/efiten/core-hunter/issues/792)) ([1653d1e](https://github.com/efiten/core-hunter/commit/1653d1eb71610410c766901970ae3bd374d91987))
+* **server:** bound the companions of an account and log only new ones ([#816](https://github.com/efiten/core-hunter/issues/816)) ([a92b9e9](https://github.com/efiten/core-hunter/commit/a92b9e9d9e503f7a51e95025bb83aff18eeb0db7))
+* **server:** bound the labels and the frame of a reception ([#808](https://github.com/efiten/core-hunter/issues/808)) ([25099f9](https://github.com/efiten/core-hunter/commit/25099f99e59d7971888033a7d9a4bfd47451695a))
+* **server:** change an account and end its sessions in one step ([#812](https://github.com/efiten/core-hunter/issues/812)) ([7b69836](https://github.com/efiten/core-hunter/commit/7b698366844f7f738b140c58886aee16cccc4c5c))
+* **server:** end sessions on a password reset, a disable and after 180 days ([#794](https://github.com/efiten/core-hunter/issues/794)) ([43292b5](https://github.com/efiten/core-hunter/commit/43292b525a5a433b4f88c1ad61d71ca74d1e62e0))
+* **server:** keep one hunter's heatmap and the hunter list to 24 h for guests ([#798](https://github.com/efiten/core-hunter/issues/798)) ([5f9436f](https://github.com/efiten/core-hunter/commit/5f9436f38a7adf6221f45c8dc90cfb91a4122884))
+* **server:** keep signal and position when a site row takes over a copy ([#802](https://github.com/efiten/core-hunter/issues/802)) ([a8df063](https://github.com/efiten/core-hunter/commit/a8df063816b411e22d85f9ce3fca847ffa13e0fb))
+* **server:** keep the reset link when the mail may have gone out ([#818](https://github.com/efiten/core-hunter/issues/818)) ([158efbd](https://github.com/efiten/core-hunter/commit/158efbdffbc7ec2fc9c39f78da9956b0fe0364c9))
+* **server:** match a guest's bbox on whole snap cells ([#775](https://github.com/efiten/core-hunter/issues/775)) ([49926da](https://github.com/efiten/core-hunter/commit/49926da47b25a4eccf1750a1deac7063acebf89d))
+* **server:** promote bootstrapAdmin only while there is no active admin ([#782](https://github.com/efiten/core-hunter/issues/782)) ([f1489d3](https://github.com/efiten/core-hunter/commit/f1489d340e04dbc5853a3106eabeafc3bc71432f))
+* **server:** read the sender of a site reception from its frame ([#804](https://github.com/efiten/core-hunter/issues/804)) ([7377bf0](https://github.com/efiten/core-hunter/commit/7377bf05619511b4f3429238f3e9b1599d1e6272))
+* **server:** refuse a site reception dated in the future ([#800](https://github.com/efiten/core-hunter/issues/800)) ([be33da4](https://github.com/efiten/core-hunter/commit/be33da48e5ebc0d8e9fb22f94975926c341279df))
+* **server:** refuse oversized messages and positions off the globe ([#784](https://github.com/efiten/core-hunter/issues/784)) ([e22779e](https://github.com/efiten/core-hunter/commit/e22779ea76eac04d23e3980e92976eab2e8d7bb3))
+* **server:** send at most one reset mail per address per 15 minutes ([#796](https://github.com/efiten/core-hunter/issues/796)) ([709d339](https://github.com/efiten/core-hunter/commit/709d339a3483b9120dcd92ac6efaf996edc306f8))
+* **server:** store a site reception only under the pubkey its topic names ([#790](https://github.com/efiten/core-hunter/issues/790)) ([5b25e68](https://github.com/efiten/core-hunter/commit/5b25e685a0e8e6715b22df74d70a2fe8fcf80e97))
+* **server:** take the client address from a trusted proxy only ([#788](https://github.com/efiten/core-hunter/issues/788)) ([0a9f701](https://github.com/efiten/core-hunter/commit/0a9f701a7a454bf10aa1cf553993b810f891d129))
+
+
+### Performance Improvements
+
+* **server:** keep the time window for ?origin=1 with a box ([#806](https://github.com/efiten/core-hunter/issues/806)) ([92b5522](https://github.com/efiten/core-hunter/commit/92b5522c2297b3967aa4c28b42566bacb164d46f))
+* **server:** work out the shortest path per message once for ?origin=1 ([#786](https://github.com/efiten/core-hunter/issues/786)) ([52e80f2](https://github.com/efiten/core-hunter/commit/52e80f21b301e99706c4872fa4dce17dc31d5399))
+
+
+### Tests
+
+* **server:** cover the conditions on a sender the app names ([#810](https://github.com/efiten/core-hunter/issues/810)) ([029894a](https://github.com/efiten/core-hunter/commit/029894a252def8e33bdafd10a58047934760dc1e))
+
 ## [1.12.0](https://github.com/efiten/core-hunter/compare/server-v1.11.1...server-v1.12.0) (2026-11-25)
 
 

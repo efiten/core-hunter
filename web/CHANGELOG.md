@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.29.1](https://github.com/efiten/core-hunter/compare/web-v1.29.0...web-v1.29.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **server:** change an account and end its sessions in one step ([#812](https://github.com/efiten/core-hunter/issues/812)) ([7b69836](https://github.com/efiten/core-hunter/commit/7b698366844f7f738b140c58886aee16cccc4c5c))
+* **server:** end sessions on a password reset, a disable and after 180 days ([#794](https://github.com/efiten/core-hunter/issues/794)) ([43292b5](https://github.com/efiten/core-hunter/commit/43292b525a5a433b4f88c1ad61d71ca74d1e62e0))
+* **server:** keep one hunter's heatmap and the hunter list to 24 h for guests ([#798](https://github.com/efiten/core-hunter/issues/798)) ([5f9436f](https://github.com/efiten/core-hunter/commit/5f9436f38a7adf6221f45c8dc90cfb91a4122884))
+* **server:** keep the reset link when the mail may have gone out ([#818](https://github.com/efiten/core-hunter/issues/818)) ([158efbd](https://github.com/efiten/core-hunter/commit/158efbdffbc7ec2fc9c39f78da9956b0fe0364c9))
+* **server:** send at most one reset mail per address per 15 minutes ([#796](https://github.com/efiten/core-hunter/issues/796)) ([709d339](https://github.com/efiten/core-hunter/commit/709d339a3483b9120dcd92ac6efaf996edc306f8))
+* **web:** say what a guest gets for an older range or an empty hunter list ([#814](https://github.com/efiten/core-hunter/issues/814)) ([c025076](https://github.com/efiten/core-hunter/commit/c02507677638d3701b0c61ca25abded20b7bec67))
+
 ## [1.29.0](https://github.com/efiten/core-hunter/compare/web-v1.28.1...web-v1.29.0) (2026-11-25)
 
 

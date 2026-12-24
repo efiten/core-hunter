@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.2](https://github.com/efiten/core-hunter/compare/nameresolver-v1.1.1...nameresolver-v1.1.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **nameresolver:** answer 400 to a request target that is no URL ([#778](https://github.com/efiten/core-hunter/issues/778)) ([d66fbae](https://github.com/efiten/core-hunter/commit/d66fbaef55e5cf68e60133b800da97065fb5a382))
+* **nameresolver:** write a name only from an advert whose signature verifies ([#779](https://github.com/efiten/core-hunter/issues/779)) ([da6cee1](https://github.com/efiten/core-hunter/commit/da6cee18a7308e7a06eecf34addbfd16a9cca295))
+
 ## [1.1.1](https://github.com/efiten/core-hunter/compare/nameresolver-v1.1.0...nameresolver-v1.1.1) (2026-07-29)
 
 
