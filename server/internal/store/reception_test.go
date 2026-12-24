@@ -1,10 +1,14 @@
 package store
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/efiten/core-hunter/server/internal/meshpacket"
 )
@@ -573,6 +577,72 @@ func TestParsePayloadReadsTheSenderFromTheFrame(t *testing.T) {
 		}
 		if want := meshpacket.Classify(c.raw); r.PacketType != want.PacketType || r.Hops != want.Hops {
 			t.Errorf("%s: got %s, %d hops", c.name, r.PacketType, r.Hops)
+		}
+	}
+}
+
+// What a guest is served per row has to stay small, whatever a message holds.
+func TestParsePayloadBoundsTheLabels(t *testing.T) {
+	long := strings.Repeat("<", 1200)
+	body := `{"origin_id":"aa","origin":"` + long + `","timestamp":"2026-12-01T10:00:00Z","raw":"` + groupTextRaw + `","gps":{"lat":1,"lon":2},` +
+		`"sender_kind":"channel_name","sender_id":"` + long + `","channel_name":"` + long + `"}`
+	r, err := ParsePayload("meshcore/hunter/aa/packets", []byte(body), "2026-12-01T10:00:01Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]string{"hunter": r.HunterName, "id": r.SenderID, "label": r.SenderLabel, "channel": r.ChannelName} {
+		if len(v) != 184 {
+			t.Errorf("%s: %d bytes, want 184", name, len(v))
+		}
+	}
+}
+
+func TestLabelIsCutBetweenCharacters(t *testing.T) {
+	if got := clip("a"+strings.Repeat("é", 200), maxLabelBytes); len(got) != 183 || !utf8.ValidString(got) {
+		t.Errorf("%d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+}
+
+// Each byte of a name that is no UTF-8 is stored as three.
+func TestAnAdvertNameIsCutToo(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	head := append(append([]byte{}, pub...), 1, 0, 0, 0)
+	app := append([]byte{0x81}, bytes.Repeat([]byte{0xff}, 120)...)
+	frame := append([]byte{0x11, 0}, head...)
+	frame = append(append(frame, ed25519.Sign(priv, append(head, app...))...), app...)
+	r, err := ParseObs("meshcore/X/aa/wardriver/obs", []byte(`{"origin_id":"aa","rx_at":"2026-12-01T10:00:00Z","raw":"`+hex.EncodeToString(frame)+
+		`","RSSI":-90,"SNR":1,"pos":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z", "x")
+	if err != nil || r.SenderKind != "advert_pubkey" {
+		t.Fatalf("got %q, %v", r.SenderKind, err)
+	}
+	if n := len(r.SenderLabel); n == 0 || n > maxLabelBytes {
+		t.Errorf("label of %d bytes", n)
+	}
+	r, err = ParsePayload("meshcore/hunter/aa/packets", []byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00Z","raw":"`+hex.EncodeToString(frame)+
+		`","RSSI":-90,"SNR":1,"gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
+	if err != nil || r.SenderKind != "advert_pubkey" {
+		t.Fatalf("own broker: got %q, %v", r.SenderKind, err)
+	}
+	if n := len(r.SenderLabel); n == 0 || n > maxLabelBytes {
+		t.Errorf("own broker: label of %d bytes", n)
+	}
+}
+
+func TestParseRefusesAFrameLongerThanTheRadioSends(t *testing.T) {
+	for _, c := range []struct {
+		bytes int
+		want  error
+	}{{255, nil}, {256, ErrFrameTooLong}} {
+		raw := strings.Repeat("15", c.bytes)
+		_, err := ParsePayload("meshcore/hunter/aa/packets",
+			[]byte(`{"origin_id":"aa","timestamp":"2026-12-01T10:00:00Z","raw":"`+raw+`","gps":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z")
+		if err != c.want {
+			t.Errorf("site, %d bytes: got %v", c.bytes, err)
+		}
+		_, err = ParseObs("meshcore/X/aa/wardriver/obs",
+			[]byte(`{"origin_id":"aa","rx_at":"2026-12-01T10:00:00Z","raw":"`+raw+`","RSSI":-90,"SNR":1,"pos":{"lat":1,"lon":2}}`), "2026-12-01T10:00:01Z", "x")
+		if err != c.want {
+			t.Errorf("obs, %d bytes: got %v", c.bytes, err)
 		}
 	}
 }
