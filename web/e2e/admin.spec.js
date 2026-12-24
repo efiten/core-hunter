@@ -35,3 +35,30 @@ test('audit tab lists events newest-first', async ({ page }) => {
   await page.click('.tab-btn[data-tab="tab-audit"]')
   await expect(page.locator('#audit-list li')).toContainText('alice → login → alice (1.2.3.4)')
 })
+
+test('a change the server could not make is not shown as done', async ({ page }) => {
+  await page.route('**/api/auth/me', r => r.fulfill({ json: { role: 'admin', username: 'alice' } }))
+  await page.route('**/api/admin/users', r => r.fulfill({ json: { users: [
+    { id: 2, username: 'bob', email: null, role: 'hunter', status: 'active', companions: [], last_login_at: null },
+  ] } }))
+  await page.route('**/api/admin/users/2', r => r.fulfill({ status: 500, body: 'x' }))
+  let said = ''
+  page.on('dialog', d => { said = d.message(); return d.accept() })
+  await page.goto('/admin.html')
+  await page.getByRole('button', { name: 'Disable' }).click()
+  await expect.poll(() => said).toContain('not changed')
+})
+
+test('an admin who is logged out keeps the list and reads why', async ({ page }) => {
+  await page.route('**/api/auth/me', r => r.fulfill({ json: { role: 'admin', username: 'alice' } }))
+  await page.route('**/api/admin/users', r => r.fulfill({ json: { users: [
+    { id: 2, username: 'bob', email: null, role: 'hunter', status: 'active', companions: [], last_login_at: null },
+  ] } }))
+  await page.route('**/api/admin/users/2', r => r.fulfill({ status: 403, body: 'x' }))
+  let said = ''
+  page.on('dialog', d => { said = d.message(); return d.accept() })
+  await page.goto('/admin.html')
+  await page.getByRole('button', { name: 'Disable' }).click()
+  await expect.poll(() => said).toContain('Log in as admin again')
+  await expect(page.locator('#users-body tr')).toHaveCount(1)
+})

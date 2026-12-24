@@ -71,9 +71,22 @@ func (s *Store) UserByEmail(email string) (*User, error) {
 	}
 	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE email=?`, email))
 }
-func (s *Store) SetPassword(id int64, passwordHash string) error {
-	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, passwordHash, id)
-	return err
+
+// SetRoleStatusEndSessions is SetRoleStatus that also ends the user's sessions,
+// or changes nothing: a caller that is told it failed can repeat it whole.
+func (s *Store) SetRoleStatusEndSessions(id int64, role, status string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE users SET role=?, status=? WHERE id=?`, role, status, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (s *Store) SetRoleStatus(id int64, role, status string) error {
 	_, err := s.db.Exec(`UPDATE users SET role=?, status=? WHERE id=?`, role, status, id)
@@ -193,11 +206,6 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
-func (s *Store) DeleteSessionsForUser(userID int64) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
-	return err
-}
-
 type Token struct {
 	TokenHash string
 	UserID    int64
@@ -238,29 +246,44 @@ func (s *Store) DeleteToken(tokenHash string) error {
 	return err
 }
 
-// ConsumeToken atomically marks a valid, unexpired, unused token of the given
-// purpose as used and returns it. Returns nil when the token is absent, wrong
-// purpose, already used, or expired (expiresAt <= now, RFC3339 string compare).
-func (s *Store) ConsumeToken(tokenHash, purpose, now, usedAt string) (*Token, error) {
-	res, err := s.db.Exec(
-		`UPDATE tokens SET used_at=? WHERE token_hash=? AND purpose=? AND used_at IS NULL AND expires_at>?`,
-		usedAt, tokenHash, purpose, now)
+// usableToken: unused, unexpired and mailed for setting a password.
+const usableToken = `token_hash=? AND purpose IN ('reset','set_password') AND used_at IS NULL AND expires_at>?`
+
+func (s *Store) TokenUsable(tokenHash, now string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM tokens WHERE `+usableToken, tokenHash, now).Scan(&n)
+	return n > 0, err
+}
+
+// ResetPassword uses up a mailed token: it sets the password, ends the user's
+// sessions and activates a pending account that was invited. All of it or
+// nothing, so that a link whose reset failed still works. It returns the user,
+// or 0 when the token is not usable.
+func (s *Store) ResetPassword(tokenHash, now, passwordHash string) (int64, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, nil
+	defer tx.Rollback()
+	var id int64
+	var purpose string
+	err = tx.QueryRow(`UPDATE tokens SET used_at=? WHERE `+usableToken+` RETURNING user_id,purpose`, now, tokenHash, now).Scan(&id, &purpose)
+	if err == sql.ErrNoRows {
+		return 0, nil
 	}
-	var tk Token
-	var used sql.NullString
-	err = s.db.QueryRow(
-		`SELECT token_hash,user_id,purpose,expires_at,used_at FROM tokens WHERE token_hash=?`,
-		tokenHash).Scan(&tk.TokenHash, &tk.UserID, &tk.Purpose, &tk.ExpiresAt, &used)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	tk.UsedAt = nz(used)
-	return &tk, nil
+	// only a set_password token activates a pending invited account; a
+	// reset-purpose token must never flip status on its own
+	if _, err := tx.Exec(`UPDATE users SET password_hash=?,
+		status=CASE WHEN status='pending' AND ?='set_password' THEN 'active' ELSE status END WHERE id=?`, passwordHash, purpose, id); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 type AuditEvent struct {
