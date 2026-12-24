@@ -559,7 +559,7 @@ export function createHuntMap(containerId) {
       if (nextStyleAttempt(styleAttempt++) === 'retry') {
         map.setStyle(styleFor()); afterStyle(addOverlays); armStyleFallback(); return
       }
-      bare = true; stopWaiting()
+      bare = true
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
@@ -837,8 +837,7 @@ export function createHuntMap(containerId) {
   // left the map on a flat background for twelve seconds on a slow link.
   //
   // onNewStyle (basemapswap.js) skips the 'styledata' of the old style.
-  let stopWaiting = () => {}
-  function afterStyle(cb) { stopWaiting(); stopWaiting = onNewStyle(map, cb) }
+  function afterStyle(cb) { onNewStyle(map, cb) }
   // mountBare adds the overlays onto the inline bare fallback style. An inline
   // style applies SYNCHRONOUSLY and emits no styledata/idle/style.load event
   // (and the map never reaches 'idle' when it got here stuck mid-load), so poll
@@ -1469,7 +1468,7 @@ export function createHuntMap(containerId) {
   })
   function applyBasemap({ diff = true } = {}) {
     if (contextLost) return   // restored() swaps it in
-    overlaysReady = false; bare = false; styleAttempt = 0; map.setStyle(styleFor(), { diff }); afterStyle(addOverlays); armStyleFallback()
+    overlaysReady = false; bare = false; mounted = null; styleAttempt = 0; map.setStyle(styleFor(), { diff }); afterStyle(addOverlays); armStyleFallback()
   }
   // Pan to a reception, no popup: the ticker row that triggers this (#309) sits
   // over the map on a phone, and a popup on top of it would cover the very list

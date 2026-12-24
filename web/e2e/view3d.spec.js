@@ -346,3 +346,11 @@ test('a map on the bare fallback asks for its basemap again after a lost WebGL c
   await expect.poll(() => ground(page), { timeout: 8000 }).toBe('#fedcba')
   await expectWhole(page)
 })
+
+test('a basemap whose sprite never answers still leaves the data on the bare fallback', async ({ page }) => {
+  await shortRetry(page)
+  await page.route('**/styles/dark', (r) => { const s = styleOf('#123456'); s.json.sprite = 'https://tiles.openfreemap.org/hang/sprite'; return r.fulfill(s) })
+  await page.route('**/hang/**', () => {})
+  await reach3D(page)
+  expect(await ground(page)).not.toBe('#123456')
+})

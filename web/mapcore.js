@@ -122,7 +122,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
       if (nextStyleAttempt(styleAttempt++) === 'retry') {
         map.setStyle(STYLES[currentTheme] || STYLES.dark); afterStyle(addOverlays); armStyleFallback(); return
       }
-      bare = true; stopWaiting()
+      bare = true
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
@@ -313,8 +313,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both
   // wait on the sources rather than on the style. onNewStyle
   // (basemapswap.js) skips the 'styledata' of the old style.
-  let stopWaiting = () => {}
-  function afterStyle(cb) { stopWaiting(); stopWaiting = onNewStyle(map, cb) }
+  function afterStyle(cb) { onNewStyle(map, cb) }
 
   // setView(m, v): the layer mode and the 3D flag together, applied once
   // (the app's #336). Only a change that crosses the 2D/3D line moves the
@@ -560,6 +559,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     if (contextLost) return   // restored() swaps it in
     overlaysReady = false
     bare = false
+    mounted = null
     // This swap gets its own retry before the bare fallback (#626).
     styleAttempt = 0
     map.setStyle(STYLES[next] || STYLES.dark, { diff })
