@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.33.1](https://github.com/efiten/core-hunter/compare/app-v1.33.0...app-v1.33.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **server:** bound the companions of an account and log only new ones ([#816](https://github.com/efiten/core-hunter/issues/816)) ([a92b9e9](https://github.com/efiten/core-hunter/commit/a92b9e9d9e503f7a51e95025bb83aff18eeb0db7))
+* **server:** change an account and end its sessions in one step ([#812](https://github.com/efiten/core-hunter/issues/812)) ([7b69836](https://github.com/efiten/core-hunter/commit/7b698366844f7f738b140c58886aee16cccc4c5c))
+* **server:** end sessions on a password reset, a disable and after 180 days ([#794](https://github.com/efiten/core-hunter/issues/794)) ([43292b5](https://github.com/efiten/core-hunter/commit/43292b525a5a433b4f88c1ad61d71ca74d1e62e0))
+* **server:** keep one hunter's heatmap and the hunter list to 24 h for guests ([#798](https://github.com/efiten/core-hunter/issues/798)) ([5f9436f](https://github.com/efiten/core-hunter/commit/5f9436f38a7adf6221f45c8dc90cfb91a4122884))
+* **web:** say what a guest gets for an older range or an empty hunter list ([#814](https://github.com/efiten/core-hunter/issues/814)) ([c025076](https://github.com/efiten/core-hunter/commit/c02507677638d3701b0c61ca25abded20b7bec67))
+
 ## [1.33.0](https://github.com/efiten/core-hunter/compare/app-v1.32.1...app-v1.33.0) (2026-11-25)
 
 
