@@ -165,7 +165,10 @@ export function createRayLayer(id, { toMerc, lngLat } = {}) {
       for (const a of ['a_pos', 'a_other', 'a_side', 'a_color', 'a_width']) loc[a] = gl.getAttribLocation(program, a)
       for (const u of ['u_matrix', 'u_viewport']) loc[u] = gl.getUniformLocation(program, u)
       vbo = gl.createBuffer(); ibo = gl.createBuffer()
-      stale = false
+      // A style rebuilt from scratch drops the layer without onRemove. The new
+      // buffers are empty, so the first draw fills them.
+      for (const l of listeners) l.unsubscribe()
+      stale = true
       listeners = [
         map.on('terrain', () => { stale = true }),
         map.on('sourcedata', (e) => { const t = map.getTerrain(); if (t && e.sourceId === t.source && e.tile) stale = true }),

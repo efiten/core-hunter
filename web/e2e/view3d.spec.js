@@ -1,4 +1,4 @@
-import { test, expect, openSettings, openFilters, closeFilters } from './fixtures.js'
+import { test, expect, openSettings, openFilters, closeFilters, DEM_500M } from './fixtures.js'
 
 // #595: 3D on the map is the app's 3D. The canvas has no DOM to read, so the
 // page's hooks answer what a layer is set to, where the camera is and what
@@ -166,27 +166,63 @@ test('a basemap style that fails to load reaches the console, a failed DEM tile 
 
 // The ray layer hands MapLibre's matrix to its own shader, so an upgrade can
 // move or lose the rays without an error. Drawn on a map of its own: a ray on
-// the ground has to cover the spot where the map projects its middle.
-test('a ray of the custom layer lands where the map projects it', async ({ page }) => {
+// the ground has to cover the spot where the map projects its middle, at sea
+// level and on terrain of 500 m.
+test('a ray of the custom layer lands where the map projects it, on terrain too', async ({ page }) => {
+  await page.route('**/dem/*', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: DEM_500M }))
   await page.goto('/')
   const seen = await page.evaluate(async () => {
     const { createRayLayer } = await import('/raylayer.js')
+    const gl = window.maplibregl
     const box = document.createElement('div')
     box.style.cssText = 'position:fixed;inset:0;width:600px;height:600px'
     document.body.append(box)
-    const map = new window.maplibregl.Map({ container: box, center: [4, 51], zoom: 14, pitch: 60, bearing: 30, interactive: false, attributionControl: false, pixelRatio: 1,
+    const map = new gl.Map({ container: box, center: [4, 51], zoom: 14, pitch: 60, bearing: 30, interactive: false, attributionControl: false, pixelRatio: 1,
       canvasContextAttributes: { preserveDrawingBuffer: true },
-      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] } })
+      style: { version: 8, sources: { dem: { type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 10, tiles: [location.origin + '/dem/{z}-{x}-{y}'] } },
+        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] } })
     await map.once('load')
-    const rays = createRayLayer('t', { toMerc: (lon, lat, alt) => window.maplibregl.MercatorCoordinate.fromLngLat([lon, lat], alt) })
+    const rays = createRayLayer('t', { toMerc: (lon, lat, alt) => gl.MercatorCoordinate.fromLngLat([lon, lat], alt), lngLat: (lon, lat) => new gl.LngLat(lon, lat) })
     rays.addTo(map)
-    rays.setData([{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[3.995, 50.998], [4.005, 51.004]] }, properties: { color: '#ff0000', op: 1, w: 8, alt: 0 } }])
-    await map.once('idle')
+    rays.setData([{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[3.995, 50.998], [4.005, 51.004]] }, properties: { color: '#ff0000', op: 1, w: 8, alt: 1 } }])
     const cv = document.createElement('canvas'); cv.width = cv.height = 600
-    const ctx = cv.getContext('2d'); ctx.drawImage(map.getCanvas(), 0, 0)
-    const at = (x, y) => ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data[0]
-    const m = map.project([4, 51.001])
-    return { on: at(m.x, m.y), beside: at(m.x, m.y + 60) }
+    const ctx = cv.getContext('2d')
+    const read = async () => {
+      await map.once('idle')
+      ctx.drawImage(map.getCanvas(), 0, 0)
+      const at = (x, y) => ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data[0]
+      const m = map.project([4, 51.001])
+      return { on: at(m.x, m.y), beside: at(m.x, m.y + 60) }
+    }
+    const flat = await read()
+    map.setTerrain({ source: 'dem', exaggeration: 1 })
+    const raised = await read()
+    return { flat, raised, height: Math.round(map.queryTerrainElevation([4, 51.001])) }
   })
-  expect(seen).toEqual({ on: 255, beside: 0 })
+  expect(seen).toEqual({ flat: { on: 255, beside: 0 }, raised: { on: 255, beside: 0 }, height: 500 })
+})
+
+// A phone can take the WebGL context away. MapLibre restores its own layers,
+// not the ray layer, and until then it has no style to read.
+test('the map comes back whole after a lost WebGL context, and takes data and a theme in between', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto('/?view=3d')
+  await mounted(page)
+  expect(await page.evaluate(() => window.__layerVisible('hex-3d'))).toBe(true)
+  await page.evaluate(async () => {
+    const cv = document.querySelector('#map canvas')
+    window.__ctx = cv.getContext('webgl2').getExtension('WEBGL_lose_context')
+    const lost = new Promise((done) => cv.addEventListener('webglcontextlost', done, { once: true }))
+    window.__ctx.loseContext()
+    await lost
+    await window.__refresh()
+  })
+  await page.click('#view-toggle')
+  await page.click('#view-toggle')
+  await page.evaluate(() => window.__ctx.restoreContext())
+  await mounted(page)
+  await expect.poll(() => page.evaluate(() => window.__layerVisible('reach-3d'))).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__layerVisible('hex-3d'))).toBe(true)
+  expect(errors).toEqual([])
 })

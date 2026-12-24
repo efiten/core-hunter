@@ -228,6 +228,16 @@ describe('the ground under the rays', () => {
     draw()
     expect(hubs).toEqual([30, 30])
   })
+  it('mounted again without onRemove, it listens once and fills the new buffers', () => {
+    const { gl, map, hubs, rays, draw } = mounted(() => 0)
+    let on = 0
+    map.on = () => { on++; return { unsubscribe: () => { on-- } } }
+    rays.onAdd(map, gl)
+    rays.onAdd(map, gl)
+    expect(on).toBe(2)
+    draw(); draw()
+    expect(hubs).toEqual([30, 30])
+  })
   it('stops listening when it leaves the map', () => {
     const { map, rays } = mounted(() => 0)
     expect(map.listening().sort()).toEqual(['sourcedata', 'terrain'])

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { nextStyleAttempt, STYLE_RETRY_MS } from '../basemapswap.js'
+import { nextStyleAttempt, onContextLoss, STYLE_RETRY_MS } from '../basemapswap.js'
 
 // #626. A theme switch calls setStyle and then has to mount the signal overlays
-// on the new style. Which moment that is was measured against the bundled
+// on the new style. Which moment that is was measured against
 // MapLibre 4.7.1, in the browser, with a style whose sources never answer —
 // the case the issue is actually about:
 //
@@ -48,3 +48,21 @@ describe('nextStyleAttempt — what the safety net does when the style never arr
 // in each map module plus one normalising pass at the end of addOverlays. The
 // order itself is per surface (the two do not draw the same set), so it is
 // pinned where it lives: see the LAYER_ORDER tests in huntmap-order.test.js.
+
+describe('onContextLoss: the map while its WebGL context is away', () => {
+  it('answers like a map without a style until it is back, then swaps the style in', () => {
+    class FakeMap {
+      on(type, cb) { this[type] = cb }
+      getSource(id) { return id }
+      getLayer(id) { return id }
+      isStyleLoaded() { return true }
+    }
+    const map = new FakeMap(), calls = []
+    const reads = () => [map.getSource('points'), map.getLayer('points'), map.isStyleLoaded()]
+    onContextLoss(map, { lost: () => calls.push('lost', ...reads()), restored: () => calls.push('restored', ...reads()) })
+    expect(reads()).toEqual(['points', 'points', true])
+    map.webglcontextlost()
+    map.webglcontextrestored()
+    expect(calls).toEqual(['lost', undefined, undefined, false, 'restored', 'points', 'points', true])
+  })
+})

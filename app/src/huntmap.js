@@ -19,7 +19,7 @@ import { pickName } from './feed.js'
 import { skyForHour, currentHour } from './sky.js'
 import { DEM_TILES, DEM_ENCODING, DEM_MAX_ZOOM, DEM_ATTRIBUTION, DEFAULT_EXAGGERATION, hillshadeFor, terrainPlan, reportMapError } from './terrain.js'
 import { followAfter, paddingAction } from './rotation.js'
-import { STYLE_RETRY_MS, nextStyleAttempt } from './basemapswap.js'
+import { STYLE_RETRY_MS, nextStyleAttempt, onContextLoss } from './basemapswap.js'
 import { noiseFill, withNoise, noiseSpotFC, noiseRadius, noiseLabelItems, NOISE_SPOT_BLUR, NOISE_SPOT_OPACITY } from './noise.js'
 
 // Map layer — MapLibre GL (#147). Migrated from Leaflet + leaflet-rotate: native
@@ -1444,7 +1444,15 @@ export function createHuntMap(containerId) {
     applyLayerVisibility()
     draw()
   }
-  function applyBasemap() { overlaysReady = false; styleAttempt = 0; map.setStyle(styleFor()); afterStyle(addOverlays); armStyleFallback() }
+  let contextLost = false
+  onContextLoss(map, {
+    lost() { contextLost = true; overlaysReady = false; clearTimeout(styleTimer) },
+    restored() { contextLost = false; applyBasemap({ diff: false }) },
+  })
+  function applyBasemap({ diff = true } = {}) {
+    if (contextLost) return   // restored() swaps it in
+    overlaysReady = false; styleAttempt = 0; map.setStyle(styleFor(), { diff }); afterStyle(addOverlays); armStyleFallback()
+  }
   // Pan to a reception, no popup: the ticker row that triggers this (#309) sits
   // over the map on a phone, and a popup on top of it would cover the very list
   // the user is scrubbing. The highlight ring (setHighlight, driven by the

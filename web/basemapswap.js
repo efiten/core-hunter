@@ -1,16 +1,16 @@
 // The theme swap (#626). setStyle drops every overlay, so the signal layers
 // have to be mounted again on the new style. Which moment that is was measured
-// against MapLibre 4.7.1 (held on 5.24.2), in a browser, with a style whose sources
-// never answer — the case this issue is actually about:
+// against MapLibre 4.7.1, in a browser, with a style whose sources never answer:
+// the case this issue is actually about.
 //
-//   - 'style.load' does not fire on setStyle at all.
+//   - 'style.load' does not fire on setStyle at all (since 5.16 it does).
 //   - Immediately after setStyle, isStyleLoaded() is still true, for the OLD
 //     style, so anything reading it there gets the previous answer.
 //   - Exactly one 'styledata' fires, at +23..31 ms, with isStyleLoaded() false.
 //   - isStyleLoaded() then never goes true (polled 12 s) and 'idle' never
 //     fires: both wait on the sources, not on the style document.
 //   - addSource/addLayer at that 'styledata' moment succeed, and the layers are
-//     still on the map three seconds later.
+//     still on the map three seconds later (on 5.24.2 too).
 //
 // So the overlays mount on 'styledata' and do not wait for tiles. 'idle' was
 // the old hook, and waiting there for tiles it could not get is what left the
@@ -37,3 +37,19 @@ export function nextStyleAttempt(attempt) {
 // and applied by moving each present layer to the top in declared order — see
 // LAYER_ORDER in huntmap.js and mapcore.js. That needs no helper here, so
 // there is none: the stack is data, and one loop applies it.
+
+// A phone can take the WebGL context away, mostly in the background. MapLibre 5
+// then drops the style, and until the context is back every read of a source or
+// a layer throws, where it used to answer. So the map says what it says before
+// its first style: no sources, no layers, not loaded. The callers know that
+// state. On the way back MapLibre restores its own layers but no custom one, so
+// restored() has to swap the style in again, whole ({ diff: false }): with a
+// diff the next 'styledata' is still the one of the style MapLibre put back.
+export function onContextLoss(map, { lost, restored }) {
+  const reads = { getSource: () => undefined, getLayer: () => undefined, isStyleLoaded: () => false }
+  map.on('webglcontextlost', () => { Object.assign(map, reads); lost() })
+  map.on('webglcontextrestored', () => {
+    for (const name of Object.keys(reads)) delete map[name]
+    restored()
+  })
+}

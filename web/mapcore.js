@@ -23,7 +23,7 @@ import { createRayLayer } from './raylayer.js'
 import { northResetEase } from './maprail.js'
 import { EXTRUSION_LIGHT_INTENSITY } from './signal.js'
 import { DEM_TILES, DEM_ENCODING, DEM_MAX_ZOOM, DEM_ATTRIBUTION, DEFAULT_EXAGGERATION, hillshadeFor, terrainPlan, reportMapError } from './terrain.js'
-import { STYLE_RETRY_MS, nextStyleAttempt } from './basemapswap.js'
+import { STYLE_RETRY_MS, nextStyleAttempt, onContextLoss } from './basemapswap.js'
 import { nodeGlyphLayers, nearestGlyph, hitBox, drawTriangle, NODE_GLYPH_SOURCE, NODE_DOT_SOURCE, NODE_DOT_LAYER, NODE_ADVERT_LAYER, NODE_GLYPH_LAYERS, TRI_IMAGE, TRI_W, TRI_H } from './nodeglyphs.js'
 
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -536,17 +536,24 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     }
   }
 
+  let contextLost = false
+  onContextLoss(map, {
+    lost() { contextLost = true; overlaysReady = false; clearTimeout(styleTimer) },
+    restored() { contextLost = false; setTheme(currentTheme, { diff: false }) },
+  })
+  function setTheme(next, { diff = true } = {}) {
+    currentTheme = next
+    if (contextLost) return   // restored() swaps it in
+    overlaysReady = false
+    // This swap gets its own retry before the bare fallback (#626).
+    styleAttempt = 0
+    map.setStyle(STYLES[next] || STYLES.dark, { diff })
+    afterStyle(addOverlays)
+    armStyleFallback()
+  }
+
   return {
-    map,
-    setTheme(next) {
-      currentTheme = next
-      overlaysReady = false
-      // This swap gets its own retry before the bare fallback (#626).
-      styleAttempt = 0
-      map.setStyle(STYLES[next] || STYLES.dark)
-      afterStyle(addOverlays)
-      armStyleFallback()
-    },
+    map, setTheme,
     onOverlaysReady(cb) { readyCbs.push(cb); if (overlaysReady) cb() },
     isReady() { return overlaysReady },
     setData, setHeat, syncSize, setHexSizes,
