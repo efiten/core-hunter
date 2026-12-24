@@ -1803,13 +1803,14 @@ const fTo = document.getElementById('f-to')
 // the instant is kept alongside it and boundFromField reuses it when the field
 // comes back untouched.
 const trRendered = { from: null, to: null }
+let rosterIds = [] // of the hunter roster; here because the first label comes before it
 
 function syncTimeUi() {
   const now = Date.now()
   // Say so when the server is going to clamp this, rather than labelling a
   // range the data does not cover (#300). Hiding the >24h rows only stops a
   // guest picking one; a shared ?from=now-7d link still lands here.
-  trLabelEl.textContent = rangeLabelFor(fFrom.value, fTo.value, now, { degraded: isDegradedFor(currentRole), hunters: window.selectedHunterIds?.() })
+  trLabelEl.textContent = rangeLabelFor(fFrom.value, fTo.value, now, { degraded: isDegradedFor(currentRole), hunters: window.selectedHunterIds?.(), roster: rosterIds })
   const active = matchQuickRange(fFrom.value, fTo.value)
   for (const li of trQuick.children) li.classList.toggle('active', !!active && li.dataset.label === active.label)
   const f = resolveTimeValue(fFrom.value, now), t = resolveTimeValue(fTo.value, now)
@@ -2670,6 +2671,12 @@ async function loadHunterRoster() {
       : String(window.__initialHunter || '').split(',').filter(Boolean)
     const had = hunterPicker.getSelected()
     rosterLoaded = true
+    const empty = document.getElementById('hp-empty')
+    empty.textContent = isDegradedFor(currentRole) ? 'Nobody was out in the last 24 hours.' : 'No hunters yet.'
+    empty.hidden = hunterRoster.length > 0
+    document.getElementById('hp-top').hidden = !hunterRoster.length
+    rosterIds = hunterRoster.map((h) => h.hunter_pubkey)
+    syncTimeUi() // whether a picked pubkey is the caller's own is known now
     if (want.length !== had.length || want.some((id, i) => id !== had[i])) {
       hunterPicker.setSelected(want)
       syncHunterToggleLabel()

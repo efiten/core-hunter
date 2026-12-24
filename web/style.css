@@ -201,6 +201,7 @@ html,body { margin:0; height:100%; background:var(--ch-bg); color:var(--ch-text)
   background: var(--ch-surface); color: var(--ch-text); border: 1px solid var(--ch-border);
   border-radius: 10px; padding: 10px 12px; backdrop-filter: blur(8px);
   box-shadow: 0 12px 34px rgba(0,0,0,.4); font-size: 13px; }
+.tl-empty { margin: 4px 0; font-size: 13px; color: var(--ch-muted); }
 .tl-pinned-label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ch-muted);
   margin: 0 0 2px; }
 /* The one control above a picker's list (#628). #bar-prefixed like

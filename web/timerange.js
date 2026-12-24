@@ -144,16 +144,15 @@ function shortAbsolute(v, nowMs) {
 export const GUEST_WINDOW_MS = 24 * 60 * 60 * 1000
 
 // exceedsGuestWindow: would this resolved range ask for more than the server
-// will return to a degraded role? An open-ended `from` is unbounded, so yes.
-export function exceedsGuestWindow(from, to, nowMs) {
+// will return to a degraded role? It moves the start up to 24 h ago, so what
+// counts is where the range starts, not how long it is. An open-ended `from`
+// is unbounded, so yes.
+export function exceedsGuestWindow(from, nowMs) {
   const f = resolveTimeValue(from, nowMs)
   if (!f) return true
   const fromMs = Date.parse(f)
   if (Number.isNaN(fromMs)) return false
-  const t = resolveTimeValue(to, nowMs)
-  const toMs = t ? Date.parse(t) : nowMs
-  if (Number.isNaN(toMs)) return false
-  return (toMs - fromMs) > GUEST_WINDOW_MS
+  return (nowMs - fromMs) > GUEST_WINDOW_MS
 }
 
 // COLD_START_RANGE is what a first visit asks for (#492). Tokens rather than
@@ -194,11 +193,15 @@ export function rangeForRole(from, to, { degraded } = {}) {
 //
 // One other hunter picked is the exception: that hex heat is windowed too.
 // Below member the roster names the others as h1, h2, ... and only the caller's
-// own companions by pubkey, and the server uses the first of a selection.
-export function rangeLabelFor(from, to, nowMs, { degraded, hunters = [] } = {}) {
+// own companions by pubkey, which are served in full, ticker included. A pubkey
+// that is not in the roster came from someone else's link, and the server
+// ignores it. It uses the first of a selection.
+export function rangeLabelFor(from, to, nowMs, { degraded, hunters = [], roster = [] } = {}) {
   const base = rangeLabel(from, to, nowMs)
-  if (!degraded || !exceedsGuestWindow(from, to, nowMs)) return base
-  return /^h\d+$/.test(hunters[0] || '') ? `${base} (this hunter: 24 h)` : `${base} (ticker: 24 h)`
+  if (!degraded || !exceedsGuestWindow(from, nowMs)) return base
+  const [id] = hunters
+  if (/^h\d+$/.test(id || '')) return `${base} (this hunter: 24 h)`
+  return id && roster.includes(id) ? base : `${base} (ticker: 24 h)`
 }
 
 export function rangeLabel(from, to, nowMs) {
