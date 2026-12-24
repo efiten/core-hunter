@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -70,7 +71,7 @@ func TestCompanions(t *testing.T) {
 	st, _ := Open(":memory:")
 	defer st.Close()
 	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
-	if err := st.LinkCompanion(uid, "aa11"); err != nil {
+	if _, err := st.LinkCompanion(uid, "aa11"); err != nil {
 		t.Fatalf("link: %v", err)
 	}
 	st.LinkCompanion(uid, "aa11") // idempotent
@@ -93,13 +94,13 @@ func TestLinkCompanionDoesNotReassign(t *testing.T) {
 	alice, _ := st.CreateUser("alice", "", "h", "hunter", "active")
 	bob, _ := st.CreateUser("bob", "", "h", "hunter", "active")
 	st.LinkCompanion(alice, "aa11")
-	if err := st.LinkCompanion(bob, "aa11"); !errors.Is(err, ErrCompanionTaken) {
+	if _, err := st.LinkCompanion(bob, "aa11"); !errors.Is(err, ErrCompanionTaken) {
 		t.Fatalf("linking another user's companion: want ErrCompanionTaken got %v", err)
 	}
 	if got, _ := st.UserIDForCompanion("aa11"); got != alice {
 		t.Fatalf("companion moved to user %d, want it to stay with %d", got, alice)
 	}
-	if err := st.LinkCompanion(alice, "aa11"); err != nil {
+	if _, err := st.LinkCompanion(alice, "aa11"); err != nil {
 		t.Fatalf("re-linking your own companion must stay idempotent: %v", err)
 	}
 }
@@ -265,5 +266,29 @@ func TestAuditClipKeepsWholeCharacters(t *testing.T) {
 	st.AddAudit(0, "login_fail", strings.Repeat("x", 127)+"é", "", "")
 	if ev, _ := st.ListAudit(1); ev[0].Target != strings.Repeat("x", 127) {
 		t.Fatalf("got %q", ev[0].Target)
+	}
+}
+
+func TestLinkCompanionAtTheMaximum(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	alice, _ := st.CreateUser("alice", "", "h", "hunter", "active")
+	bob, _ := st.CreateUser("bob", "", "h", "hunter", "active")
+	for i := 0; i < MaxCompanions; i++ {
+		if added, err := st.LinkCompanion(alice, fmt.Sprint("a", i)); !added || err != nil {
+			t.Fatalf("%d: %v %v", i, added, err)
+		}
+	}
+	if added, err := st.LinkCompanion(bob, "b0"); !added || err != nil {
+		t.Errorf("another account: %v %v", added, err)
+	}
+	if added, err := st.LinkCompanion(alice, "a0"); added || err != nil {
+		t.Errorf("own companion again: %v %v", added, err)
+	}
+	if _, err := st.LinkCompanion(alice, "b0"); !errors.Is(err, ErrCompanionTaken) {
+		t.Errorf("someone else's: %v", err)
+	}
+	if _, err := st.LinkCompanion(alice, "a99"); !errors.Is(err, ErrTooManyCompanions) {
+		t.Errorf("one more: %v", err)
 	}
 }
