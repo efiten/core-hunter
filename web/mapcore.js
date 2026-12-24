@@ -23,7 +23,7 @@ import { createRayLayer } from './raylayer.js'
 import { northResetEase } from './maprail.js'
 import { EXTRUSION_LIGHT_INTENSITY } from './signal.js'
 import { DEM_TILES, DEM_ENCODING, DEM_MAX_ZOOM, DEM_ATTRIBUTION, DEFAULT_EXAGGERATION, hillshadeFor, terrainPlan, reportMapError } from './terrain.js'
-import { STYLE_RETRY_MS, nextStyleAttempt, onContextLoss } from './basemapswap.js'
+import { STYLE_RETRY_MS, nextStyleAttempt, onNewStyle, onContextLoss } from './basemapswap.js'
 import { nodeGlyphLayers, nearestGlyph, hitBox, drawTriangle, NODE_GLYPH_SOURCE, NODE_DOT_SOURCE, NODE_DOT_LAYER, NODE_ADVERT_LAYER, NODE_GLYPH_LAYERS, TRI_IMAGE, TRI_W, TRI_H } from './nodeglyphs.js'
 
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -100,6 +100,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   // leaves the map flat (terrain.js).
   map.on('error', reportMapError)
   let overlaysReady = false, styleTimer = null, styleAttempt = 0
+  let mounted = null   // the theme the overlays were last mounted on
   const readyCbs = []
   // Pending data, applied once the layers exist: a caller that draws before
   // the style has loaded (the first refresh lands before 'load') must not
@@ -178,15 +179,18 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   }
 
   function addOverlays() {
-    clearTimeout(styleTimer); overlaysReady = true
+    clearTimeout(styleTimer); overlaysReady = true; mounted = currentTheme
     applySky()
     // The style light shades every extrusion face; at MapLibre's default it
     // darkened a bar against its own cell (#412). Re-applied on every style
     // load like the sky, since setStyle drops it.
     if (typeof map.setLight === 'function') map.setLight({ anchor: 'viewport', intensity: EXTRUSION_LIGHT_INTENSITY })
     for (const id of GEO_SOURCES) {
-      if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: pending.get(id) || EMPTY })
+      const data = pending.get(id) || EMPTY
+      if (map.getSource(id)) map.getSource(id).setData(data)
+      else map.addSource(id, { type: 'geojson', data })
     }
+    if (map.getSource('locate-heat')) setHeat(heat)
     if (heat && !map.getSource('locate-heat')) map.addSource('locate-heat', { type: 'image', url: heat.url, coordinates: heat.coordinates })
     const vis = layerVisibility({ mode: layerMode, mode3D: is3D })
     const shown = (on) => ({ visibility: on ? 'visible' : 'none' })
@@ -291,9 +295,11 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     for (const id of LAYER_ORDER) if (map.getLayer(id)) map.moveLayer(id)
     applyFades()
     rays.addTo(map)
-    rays.setVisible(reachOn && is3D)
+    rays.setData((pending.get('reach') || EMPTY).features)
+    // Layers that were already there keep the visibility of before a lost context.
+    applyLayerVisibility()
     // Terrain rides every style load like the sky: setStyle drops the source.
-    demReady = false
+    if (!map.getSource('dem')) demReady = false
     applyTerrain()
     for (const cb of readyCbs) cb()
   }
@@ -302,11 +308,9 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   // sources never answer: 'styledata' fires once at +23..31 ms with
   // isStyleLoaded() false, and addSource/addLayer there succeed — while
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both
-  // wait on the sources rather than on the style. No guard against the old
-  // style is needed: 'styledata' cannot fire before setStyle has begun
-  // applying, unlike isStyleLoaded(), which reads true for the previous style
-  // right up until it does.
-  function afterStyle(cb) { map.once('styledata', cb) }
+  // wait on the sources rather than on the style. onNewStyle
+  // (basemapswap.js) skips the 'styledata' of the old style.
+  function afterStyle(cb) { onNewStyle(map, cb) }
 
   // setView(m, v): the layer mode and the 3D flag together, applied once
   // (the app's #336). Only a change that crosses the 2D/3D line moves the
@@ -538,8 +542,16 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
 
   let contextLost = false
   onContextLoss(map, {
-    lost() { contextLost = true; overlaysReady = false; clearTimeout(styleTimer) },
-    restored() { contextLost = false; setTheme(currentTheme, { diff: false }) },
+    lost() { contextLost = true; overlaysReady = false; demReady = false; clearTimeout(styleTimer) },
+    // The style MapLibre put back needs no network, so it stays, unless the
+    // theme moved on or there was none yet.
+    restored() {
+      contextLost = false
+      if (!map.style || mounted !== currentTheme) { setTheme(currentTheme, { diff: false }); return }
+      styleAttempt = 0
+      afterStyle(addOverlays)
+      armStyleFallback()
+    },
   })
   function setTheme(next, { diff = true } = {}) {
     currentTheme = next

@@ -3,7 +3,8 @@
 // against MapLibre 4.7.1, in a browser, with a style whose sources never answer:
 // the case this issue is actually about.
 //
-//   - 'style.load' does not fire on setStyle at all (since 5.16 it does).
+//   - 'style.load' does not fire on setStyle at all (since 5.16 it does, on a
+//     diff too).
 //   - Immediately after setStyle, isStyleLoaded() is still true, for the OLD
 //     style, so anything reading it there gets the previous answer.
 //   - Exactly one 'styledata' fires, at +23..31 ms, with isStyleLoaded() false.
@@ -38,16 +39,32 @@ export function nextStyleAttempt(attempt) {
 // LAYER_ORDER in huntmap.js and mapcore.js. That needs no helper here, so
 // there is none: the stack is data, and one loop applies it.
 
+// onNewStyle runs cb once the next style can take layers. That is a 'styledata'
+// (above), but not just any: MapLibre keeps the old style on the map while it
+// fetches the new one, and a paint change on the old one, by a drag that loads
+// terrain for instance, fires 'styledata' too. Layers added then go away with
+// the old style. So it waits until the map holds another style document.
+export function onNewStyle(map, cb) {
+  const doc = () => (map.style && map.style.stylesheet) || null
+  const old = doc()
+  const check = () => {
+    if (!doc() || doc() === old) return
+    map.off('styledata', check)
+    cb()
+  }
+  map.on('styledata', check)
+}
+
 // A phone can take the WebGL context away, mostly in the background. MapLibre 5
 // then drops the style, and until the context is back every read of a source or
 // a layer throws, where it used to answer. So the map says what it says before
 // its first style: no sources, no layers, not loaded. The callers know that
-// state. On the way back MapLibre restores its own layers but no custom one, so
-// restored() has to swap the style in again, whole ({ diff: false }): with a
-// diff the next 'styledata' is still the one of the style MapLibre put back.
+// state. The terrain goes too: it outlives its style, and a frame drawn before
+// the next style is there fails on it. On the way back MapLibre puts its own
+// style back from memory, but no custom layer.
 export function onContextLoss(map, { lost, restored }) {
   const reads = { getSource: () => undefined, getLayer: () => undefined, isStyleLoaded: () => false }
-  map.on('webglcontextlost', () => { Object.assign(map, reads); lost() })
+  map.on('webglcontextlost', () => { Object.assign(map, reads); map.terrain = null; lost() })
   map.on('webglcontextrestored', () => {
     for (const name of Object.keys(reads)) delete map[name]
     restored()

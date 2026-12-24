@@ -19,7 +19,7 @@ import { pickName } from './feed.js'
 import { skyForHour, currentHour } from './sky.js'
 import { DEM_TILES, DEM_ENCODING, DEM_MAX_ZOOM, DEM_ATTRIBUTION, DEFAULT_EXAGGERATION, hillshadeFor, terrainPlan, reportMapError } from './terrain.js'
 import { followAfter, paddingAction } from './rotation.js'
-import { STYLE_RETRY_MS, nextStyleAttempt, onContextLoss } from './basemapswap.js'
+import { STYLE_RETRY_MS, nextStyleAttempt, onNewStyle, onContextLoss } from './basemapswap.js'
 import { noiseFill, withNoise, noiseSpotFC, noiseRadius, noiseLabelItems, NOISE_SPOT_BLUR, NOISE_SPOT_OPACITY } from './noise.js'
 
 // Map layer — MapLibre GL (#147). Migrated from Leaflet + leaflet-rotate: native
@@ -544,6 +544,7 @@ export function createHuntMap(containerId) {
   // timer (armStyleFallback) uses it so a stuck basemap style can't leave the
   // map blank — the overlays must not be gated on a third-party basemap.
   let overlaysReady = false, styleTimer = null, styleAttempt = 0
+  let mounted = null   // the style the overlays were last mounted on
   function armStyleFallback() {
     clearTimeout(styleTimer)
     styleTimer = setTimeout(() => {
@@ -635,7 +636,7 @@ export function createHuntMap(containerId) {
   const visibleLayers = () => withNoise(layerVisibility({ mode, mode3D }), noiseSamples !== null)
 
   function addOverlays() {
-    clearTimeout(styleTimer); overlaysReady = true
+    clearTimeout(styleTimer); overlaysReady = true; mounted = styleFor()
     applySky()
     // The style light shades every extrusion face; at MapLibre's default it
     // darkened a bar against its own cell (#412). Re-applied here like the
@@ -689,7 +690,7 @@ export function createHuntMap(containerId) {
     // the 2D basemap) — only present on the hosted OpenFreeMap style, not the
     // bare fallback, hence the source guard.
     // Terrain rides every style load like the sky: setStyle drops the source.
-    demReady = false
+    if (!map.getSource('dem')) demReady = false
     applyTerrain()
     if (map.getSource('openmaptiles') && !map.getLayer('buildings-3d')) {
       // minzoom 13, not 14: OpenFreeMap's own TileJSON declares the `building`
@@ -812,11 +813,15 @@ export function createHuntMap(containerId) {
     // The same for every source put() writes and for the rays' buffers: a
     // style swap brought them back empty, so nothing counts as sent.
     sent.clear()
+    // Layers that were already there keep the visibility of before a lost context.
+    applyLayerVisibility()
+    applyNodeLayerVisibility()
+    if (map.getLayer('buildings-3d')) map.setLayoutProperty('buildings-3d', 'visibility', mode3D ? 'visible' : 'none')
     draw()
   }
   // Initial style: 'load' fires once when the first style is ready. A theme
-  // switch (setStyle) does NOT re-fire 'load'/'style.load' — only 'styledata' —
-  // so applyBasemap re-adds the overlays via afterStyle once the new style
+  // switch (setStyle) does NOT re-fire 'load', so
+  // applyBasemap re-adds the overlays via afterStyle once the new style
   // finishes. addOverlays is idempotent (guards on existing source/layer).
   // afterStyle runs cb once the new style can take layers. That is 'styledata',
   // not 'idle' (#626). Measured against 4.7.1, held on 5.24.2, with a style whose
@@ -826,10 +831,8 @@ export function createHuntMap(containerId) {
   // wait on the sources rather than on the style. Waiting for 'idle' is what
   // left the map on a flat background for twelve seconds on a slow link.
   //
-  // No guard against the OLD style is needed: 'styledata' cannot fire before
-  // setStyle has begun applying, unlike isStyleLoaded(), which reads true for
-  // the previous style right up until it does.
-  function afterStyle(cb) { map.once('styledata', cb) }
+  // onNewStyle (basemapswap.js) skips the 'styledata' of the old style.
+  function afterStyle(cb) { onNewStyle(map, cb) }
   // mountBare adds the overlays onto the inline bare fallback style. An inline
   // style applies SYNCHRONOUSLY and emits no styledata/idle/style.load event
   // (and the map never reaches 'idle' when it got here stuck mid-load), so poll
@@ -1421,14 +1424,17 @@ export function createHuntMap(containerId) {
   // Node-position layer (#197): the registry set is fetched once by app.js and
   // handed over whole; bounds filtering happens here per tick.
   function setNodePositions(nodes) { nodePositions = Array.isArray(nodes) ? nodes : []; draw() }
-  // The layer's stop (nodeposmode.js): off, positions, or positions + reach.
-  function setNodeLayer(m) {
-    nodeLayerMode = m === 'reach' || m === 'positions' ? m : 'off'
-    if (!coverageOn()) coverageSel.clear()
+  function applyNodeLayerVisibility() {
     for (const id of ['nodedrift', 'nodecircle-search', 'nodecircle-drift', ...NODE_GLYPH_LAYERS]) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', nodeLayerOn() ? 'visible' : 'none')
     }
     applyReachVisibility()
+  }
+  // The layer's stop (nodeposmode.js): off, positions, or positions + reach.
+  function setNodeLayer(m) {
+    nodeLayerMode = m === 'reach' || m === 'positions' ? m : 'off'
+    if (!coverageOn()) coverageSel.clear()
+    applyNodeLayerVisibility()
     nodePosSig = null
     draw()
   }
@@ -1446,8 +1452,14 @@ export function createHuntMap(containerId) {
   }
   let contextLost = false
   onContextLoss(map, {
-    lost() { contextLost = true; overlaysReady = false; clearTimeout(styleTimer) },
-    restored() { contextLost = false; applyBasemap({ diff: false }) },
+    lost() { contextLost = true; overlaysReady = false; demReady = false; clearTimeout(styleTimer) },
+    // The style MapLibre put back needs no network, so it stays, unless the
+    // theme moved on or there was none yet.
+    restored() {
+      contextLost = false
+      if (!map.style || mounted !== styleFor()) { applyBasemap({ diff: false }); return }
+      styleAttempt = 0; afterStyle(addOverlays); armStyleFallback()
+    },
   })
   function applyBasemap({ diff = true } = {}) {
     if (contextLost) return   // restored() swaps it in

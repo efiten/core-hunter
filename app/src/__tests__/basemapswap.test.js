@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { nextStyleAttempt, onContextLoss, STYLE_RETRY_MS } from '../basemapswap.js'
+import { nextStyleAttempt, onNewStyle, onContextLoss, STYLE_RETRY_MS } from '../basemapswap.js'
 
 // #626. A theme switch calls setStyle and then has to mount the signal overlays
 // on the new style. Which moment that is was measured against
@@ -49,6 +49,33 @@ describe('nextStyleAttempt — what the safety net does when the style never arr
 // order itself is per surface (the two do not draw the same set), so it is
 // pinned where it lives: see the LAYER_ORDER tests in huntmap-order.test.js.
 
+describe('onNewStyle: the overlays wait for the style that was asked for', () => {
+  const fakeMap = (stylesheet) => {
+    const cbs = new Set()
+    return { style: stylesheet && { stylesheet }, on: (_t, cb) => cbs.add(cb), off: (_t, cb) => cbs.delete(cb), styledata: () => [...cbs].forEach((cb) => cb()) }
+  }
+  it('skips the styledata of the old style and runs once on the new one', () => {
+    const map = fakeMap({ name: 'old' }); let runs = 0
+    onNewStyle(map, () => runs++)
+    map.styledata()
+    expect(runs).toBe(0)
+    map.style.stylesheet = { name: 'new' }
+    map.styledata(); map.styledata()
+    expect(runs).toBe(1)
+  })
+  it('takes the first style of a map that has none, and waits while it is loading', () => {
+    const map = fakeMap(null); let runs = 0
+    onNewStyle(map, () => runs++)
+    map.styledata()
+    map.style = { stylesheet: null }
+    map.styledata()
+    expect(runs).toBe(0)
+    map.style.stylesheet = {}
+    map.styledata()
+    expect(runs).toBe(1)
+  })
+})
+
 describe('onContextLoss: the map while its WebGL context is away', () => {
   it('answers like a map without a style until it is back, then swaps the style in', () => {
     class FakeMap {
@@ -58,10 +85,12 @@ describe('onContextLoss: the map while its WebGL context is away', () => {
       isStyleLoaded() { return true }
     }
     const map = new FakeMap(), calls = []
+    map.terrain = {}
     const reads = () => [map.getSource('points'), map.getLayer('points'), map.isStyleLoaded()]
     onContextLoss(map, { lost: () => calls.push('lost', ...reads()), restored: () => calls.push('restored', ...reads()) })
     expect(reads()).toEqual(['points', 'points', true])
     map.webglcontextlost()
+    expect(map.terrain).toBe(null)
     map.webglcontextrestored()
     expect(calls).toEqual(['lost', undefined, undefined, false, 'restored', 'points', 'points', true])
   })

@@ -202,27 +202,82 @@ test('a ray of the custom layer lands where the map projects it, on terrain too'
   expect(seen).toEqual({ flat: { on: 255, beside: 0 }, raised: { on: 255, beside: 0 }, height: 500 })
 })
 
-// A phone can take the WebGL context away. MapLibre restores its own layers,
-// not the ray layer, and until then it has no style to read.
-test('the map comes back whole after a lost WebGL context, and takes data and a theme in between', async ({ page }) => {
+// A phone can take the WebGL context away. MapLibre restores its own style, not
+// the ray layer, and until then it has no style to read.
+const R = 'aa'.repeat(32)
+async function reach3D(page) {
+  await page.setViewportSize({ width: 960, height: 480 }) // terrain in software GL: a small map keeps up
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto('/?view=3d')
-  await mounted(page)
-  expect(await page.evaluate(() => window.__layerVisible('hex-3d'))).toBe(true)
-  await page.evaluate(async () => {
-    const cv = document.querySelector('#map canvas')
-    window.__ctx = cv.getContext('webgl2').getExtension('WEBGL_lose_context')
-    const lost = new Promise((done) => cv.addEventListener('webglcontextlost', done, { once: true }))
-    window.__ctx.loseContext()
-    await lost
-    await window.__refresh()
-  })
+  await page.route('**/api/auth/me', (r) => r.fulfill({ json: { role: 'member', username: 'm' } }))
+  await page.route('**/api/heatmap*', (r) => r.fulfill({ json: { features: [] } }))
+  await page.route('**/api/points*', (r) => r.fulfill({ json: { points: [1, 2, 3].map((n) => ({ lat: 51 + n / 1000, lon: 4, rssi: -70, snr: 5, sender_id: R,
+    sender_kind: 'advert_pubkey', sender_role: 'Repeater', sender_label: '', hunter_name: 'H', packet_type: 'Advert', rx_at: '2026-09-06T10:00:00Z' })) } }))
+  await page.route('**/api/nodes/positions*', (r) => r.fulfill({ json: { nodes: [{ pubkey: R, name: 'Z', lat: 51.0005, lon: 4.0005 }] } }))
+  await page.route('**/s3.amazonaws.com/elevation-tiles-prod/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: DEM_500M }))
+  await page.goto('/?mode=points&view=3d&nodepos=reach&lat=51&lon=4&z=14&from=2026-09-06T00:00&to=2026-09-07T00:00')
+  await expectWhole(page)
+  return errors
+}
+const state = (page) => page.evaluate(() => ({ rays: window.__rayCount(), rayLayer: window.__layerVisible('reach-3d'), points: window.__featureCount('points'),
+  pillars: window.__layerVisible('points-3d'), mesh: window.__terrain().mesh }))
+const expectWhole = (page) => expect.poll(() => state(page), { timeout: 15000 }).toEqual({ rays: 3, rayLayer: true, points: 3, pillars: true, mesh: true })
+const loseContext = (page) => page.evaluate(async () => {
+  const cv = document.querySelector('#map canvas')
+  window.__ctx = cv.getContext('webgl2').getExtension('WEBGL_lose_context')
+  const lost = new Promise((done) => cv.addEventListener('webglcontextlost', done, { once: true }))
+  window.__ctx.loseContext()
+  await lost
+})
+const restoreContext = (page) => page.evaluate(() => window.__ctx.restoreContext())
+
+test('a lost WebGL context without a network: the map comes back whole from memory', async ({ page }) => {
+  const errors = await reach3D(page)
+  let asked = 0
+  await page.route('**/tiles.openfreemap.org/**', (r) => { asked++; return r.abort() })
+  await page.route('**/api/**', (r) => r.abort())
+  await loseContext(page)
+  await restoreContext(page)
+  await expectWhole(page)
+  expect(asked).toBe(0)
+  expect(errors).toEqual([])
+})
+
+test('what is chosen while the WebGL context is lost holds once it is back: the view, the data and the theme', async ({ page }) => {
+  const errors = await reach3D(page)
+  await loseContext(page)
+  await page.click('#view-toggle')
+  await page.evaluate(() => window.__refresh())
+  await restoreContext(page)
+  await expect.poll(() => vis(page, 'points'), { timeout: 8000 }).toBe(true)
+  expect(await vis(page, 'points-3d')).toBe(false)
+  expect((await state(page)).mesh).toBe(false)
+  await page.click('#view-toggle')
+  await expectWhole(page)
+
+  const light = page.waitForRequest('**/styles/positron')
+  await loseContext(page)
+  await openSettings(page, 'settings')
+  await page.click('#theme-toggle')
+  await page.click('#ss-close')
+  await restoreContext(page)
+  await light
+  await expectWhole(page)
+  expect(errors).toEqual([])
+})
+
+test('switching the view while a new theme is still loading does not lose the layers', async ({ page }) => {
+  const errors = await reach3D(page)
+  await page.route('**/styles/positron', async (r) => { await new Promise((done) => setTimeout(done, 1500)); await r.fallback() })
+  const light = page.waitForResponse('**/styles/positron')
+  await openSettings(page, 'settings')
+  await page.click('#theme-toggle')
+  await page.click('#ss-close')
+  // Each changes the old style, which stays on the map until the new one is in.
   await page.click('#view-toggle')
   await page.click('#view-toggle')
-  await page.evaluate(() => window.__ctx.restoreContext())
-  await mounted(page)
-  await expect.poll(() => page.evaluate(() => window.__layerVisible('reach-3d'))).toBe(true)
-  await expect.poll(() => page.evaluate(() => window.__layerVisible('hex-3d'))).toBe(true)
+  await light
+  await page.waitForTimeout(500)
+  await expectWhole(page)
   expect(errors).toEqual([])
 })
