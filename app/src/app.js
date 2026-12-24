@@ -3069,7 +3069,9 @@ function buildSettingsSheet() {
     const r = await postAuth('/api/auth/link-companion', buildLinkBody(state.rxPubkey, proof))
     if (r.ok) { await refreshAccount(); accMsg('Companion linked.', true) }
     else if (r.status === 401) accMsg('Log in first.')
+    else if (r.status === 409 && r.data.error === 'too_many_companions') accMsg('This account already has 20 companions, the maximum.')
     else if (r.status === 409) accMsg('This companion is already linked to another account.')
+    else if (r.status === 429) accMsg('Too many attempts — wait a minute.')
     else if (r.status === 403) accMsg('The companion signature was not accepted. Try again.')
     else accMsg('Linking failed — check your connection.')
   })

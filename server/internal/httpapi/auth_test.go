@@ -686,3 +686,118 @@ func TestResetThatFailedCanBeRepeatedWithTheSameLink(t *testing.T) {
 		}
 	}
 }
+
+func auditCount(st *store.Store, action string) (n int) {
+	ev, _ := st.ListAudit(1000)
+	for _, e := range ev {
+		if e.Action == action {
+			n++
+		}
+	}
+	return n
+}
+
+// Linking is open to every account, so repeating it must not fill the audit log.
+func TestLinkCompanionAgainAddsNoAuditRow(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	h.Limiter = auth.NewRateLimiter(100, time.Minute)
+	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
+	sess := sessionFor(st, uid)
+	pk, priv := companionKey(t)
+	body := `{` + proofFields(h, pk, priv) + `}`
+	for i := 0; i < 5; i++ {
+		r := httptest.NewRequest("POST", "/api/auth/link-companion", strings.NewReader(body))
+		r.AddCookie(sess.Cookies()[0])
+		w := httptest.NewRecorder()
+		WithAuth(http.HandlerFunc(h.LinkCompanion), st, false).ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%d: got %d", i, w.Code)
+		}
+	}
+	if n := auditCount(st, "link_companion"); n != 1 {
+		t.Errorf("%d audit rows, want 1", n)
+	}
+}
+
+// A key pair costs nothing to make, so the number per account has a bound, and
+// with it the audit rows.
+func TestCompanionsPerAccountAreBounded(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	h.Limiter = auth.NewRateLimiter(1000, time.Minute)
+	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
+	link := func() *httptest.ResponseRecorder {
+		pk, priv := companionKey(t)
+		r := httptest.NewRequest("POST", "/api/auth/link-companion", strings.NewReader(`{`+proofFields(h, pk, priv)+`}`))
+		w := httptest.NewRecorder()
+		h.LinkCompanion(w, r.WithContext(context.WithValue(r.Context(), authCtxKey, Auth{UserID: uid, Role: "hunter"})))
+		return w
+	}
+	for i := 0; i < store.MaxCompanions; i++ {
+		if w := link(); w.Code != 200 {
+			t.Fatalf("%d: got %d", i, w.Code)
+		}
+	}
+	if w := link(); w.Code != 409 || !strings.Contains(w.Body.String(), "too_many_companions") {
+		t.Errorf("past the bound: got %d %s", w.Code, w.Body)
+	}
+	if n := auditCount(st, "link_companion"); n != store.MaxCompanions {
+		t.Errorf("%d audit rows, want %d", n, store.MaxCompanions)
+	}
+}
+
+func TestLinkCompanionAtTheSameMomentAddsOneAuditRow(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := &AuthAPI{Store: st, Limiter: auth.NewRateLimiter(1000, time.Minute), Prover: auth.NewCompanionProver()}
+	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
+	pk, priv := companionKey(t)
+	body := `{` + proofFields(h, pk, priv) + `}`
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := httptest.NewRequest("POST", "/api/auth/link-companion", strings.NewReader(body))
+			w := httptest.NewRecorder()
+			h.LinkCompanion(w, r.WithContext(context.WithValue(r.Context(), authCtxKey, Auth{UserID: uid, Role: "hunter"})))
+			if w.Code != 200 {
+				t.Errorf("got %d", w.Code)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := auditCount(st, "link_companion"); n != 1 {
+		t.Errorf("%d audit rows, want 1", n)
+	}
+}
+
+// Its budget is its own: linking must not use up the logins of an address.
+func TestLinkCompanionIsRateLimited(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
+	code := 0
+	for i := 0; i < 6; i++ {
+		pk, priv := companionKey(t)
+		r := httptest.NewRequest("POST", "/api/auth/link-companion", strings.NewReader(`{`+proofFields(h, pk, priv)+`}`))
+		w := httptest.NewRecorder()
+		h.LinkCompanion(w, r.WithContext(context.WithValue(r.Context(), authCtxKey, Auth{UserID: uid, Role: "hunter"})))
+		code = w.Code
+		if i < 5 && code != 200 {
+			t.Fatalf("%d: got %d", i, code)
+		}
+	}
+	if code != 429 {
+		t.Errorf("sixth link: got %d, want 429", code)
+	}
+	w := httptest.NewRecorder()
+	h.Login(w, postJSON("/api/auth/login", `{"username":"x","password":"y"}`))
+	if w.Code != 401 {
+		t.Errorf("login after that: got %d, want 401", w.Code)
+	}
+}

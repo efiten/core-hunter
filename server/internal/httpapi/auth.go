@@ -326,6 +326,10 @@ func (h *AuthAPI) LinkCompanion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "unauthenticated")
 		return
 	}
+	if !h.Limiter.Allow("link "+limitKey(r), time.Now()) {
+		writeErr(w, 429, "rate_limited")
+		return
+	}
 	var in struct {
 		CompanionPubkey string `json:"companion_pubkey"`
 		Challenge       string `json:"challenge"`
@@ -340,14 +344,20 @@ func (h *AuthAPI) LinkCompanion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pk := strings.ToLower(in.CompanionPubkey)
-	if err := h.Store.LinkCompanion(a.UserID, pk); errors.Is(err, store.ErrCompanionTaken) {
+	added, err := h.Store.LinkCompanion(a.UserID, pk)
+	if errors.Is(err, store.ErrCompanionTaken) {
 		writeErr(w, 409, "companion_taken")
+		return
+	} else if errors.Is(err, store.ErrTooManyCompanions) {
+		writeErr(w, 409, "too_many_companions")
 		return
 	} else if err != nil {
 		writeErr(w, 500, "link_error")
 		return
 	}
-	h.Store.AddAudit(a.UserID, "link_companion", pk, clientIP(r), "")
+	if added {
+		h.Store.AddAudit(a.UserID, "link_companion", pk, clientIP(r), "")
+	}
 	writeMe(w, h.authForUser(a.UserID))
 }
 

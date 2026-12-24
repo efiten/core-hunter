@@ -125,22 +125,35 @@ func (s *Store) CountActiveAdmins() (int, error) {
 // companion's full history to whoever claimed it last.
 var ErrCompanionTaken = errors.New("companion linked to another user")
 
-func (s *Store) LinkCompanion(userID int64, pubkey string) error {
-	_, err := s.db.Exec(
-		`INSERT INTO companions(pubkey,user_id,linked_at) VALUES(?,?,?)
+// MaxCompanions per account. A companion is a key pair, which costs nothing to
+// make up, and a link is never removed.
+const MaxCompanions = 20
+
+var ErrTooManyCompanions = errors.New("account has the maximum number of companions")
+
+// LinkCompanion reports whether the link is new.
+func (s *Store) LinkCompanion(userID int64, pubkey string) (bool, error) {
+	res, err := s.db.Exec(
+		`INSERT INTO companions(pubkey,user_id,linked_at)
+		 SELECT ?1,?2,?3 WHERE (SELECT count(*) FROM companions WHERE user_id=?2) < ?4
 		 ON CONFLICT(pubkey) DO NOTHING`,
-		pubkey, userID, nowRFC3339())
+		pubkey, userID, nowRFC3339(), MaxCompanions)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return n > 0, err
 	}
 	owner, err := s.UserIDForCompanion(pubkey)
-	if err != nil {
-		return err
+	switch {
+	case err != nil:
+		return false, err
+	case owner == 0:
+		return false, ErrTooManyCompanions
+	case owner != userID:
+		return false, ErrCompanionTaken
 	}
-	if owner != userID {
-		return ErrCompanionTaken
-	}
-	return nil
+	return false, nil
 }
 func (s *Store) CompanionsFor(userID int64) ([]string, error) {
 	rows, err := s.db.Query(`SELECT pubkey FROM companions WHERE user_id=? ORDER BY linked_at`, userID)
