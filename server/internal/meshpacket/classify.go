@@ -45,8 +45,8 @@ var payloadTypeNames = map[byte]string{
 
 // Classify reads a frame's sender from the frame alone. It is the server's
 // port of classifyReception (app/src/meshpacket.js) plus the advert identity
-// gate in app/src/app.js, so a reception that arrives without the app's
-// reading gets the same one. There is no channel_name sender here: that needs
+// gate in app/src/app.js, and it decides for the receptions of our own app
+// too (store.ParsePayload). There is no channel_name sender here: that needs
 // the channel keys, which the server does not hold.
 func Classify(rawHex string) Classification {
 	route, ptype, hashSize, hops, path, payload, ok := walk(rawHex)
