@@ -733,10 +733,12 @@ Payload (JSON):
   "RSSI":        -92,
   "is_direct":   true,
   "hops":        0,
-  "sender_key":  "a1b2c3...",
-  "sender_keylen": 32,
+  "packet_type": "GroupText",
+  "sender_kind": "channel_name",
+  "sender_id":   "Bob",
+  "sender_label": "Bob",
   "sender_role": null,
-  "packet_type": "channel-msg",
+  "channel_name": "#test",
   "radio": "869.618,62.5,8,5",
   "gps": { "lat": 51.0, "lon": 4.0, "acc_m": 8 }
 }

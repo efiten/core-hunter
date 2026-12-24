@@ -515,6 +515,8 @@ const (
 	groupTextRaw = "1500aa00112233445566778899"
 	responseRaw  = "0500114a00112233445566"
 	traceRaw     = "2600010203040000000000"
+	textRaw      = "0900114a00112233445566"
+	ackRaw       = "0d0001020304"
 )
 
 // The frame says who sent it. The body is believed only for what the app alone
@@ -560,6 +562,34 @@ func TestParsePayloadReadsTheSenderFromTheFrame(t *testing.T) {
 			"anon_reply", key, "", "", "", true},
 		{"signed advert with another identity", advertRaw, `"sender_kind":"advert_pubkey","sender_id":"` + key + `","sender_label":"Fake"`,
 			advert.SenderKind, advert.SenderID, advert.SenderLabel, advert.SenderRole, "", advert.IsDirect},
+		{"trace reply with text for an id", traceRaw, `"sender_kind":"trace_reply","sender_id":"FORGED"`,
+			"", "", "", "", "", false},
+		{"trace reply, id with text after it", traceRaw, `"sender_kind":"trace_reply","sender_id":"0a1b FORGED"`,
+			"", "", "", "", "", false},
+		{"trace reply, id with text before it", traceRaw, `"sender_kind":"trace_reply","sender_id":"FORGED 0a1b"`,
+			"", "", "", "", "", false},
+		{"trace reply, half a byte", traceRaw, `"sender_kind":"trace_reply","sender_id":"0a1b2"`,
+			"", "", "", "", "", false},
+		{"trace reply, longer than a key", traceRaw, `"sender_kind":"trace_reply","sender_id":"` + key + `ab"`,
+			"", "", "", "", "", false},
+		{"advert identity on a trace", traceRaw, `"sender_kind":"advert_pubkey","sender_id":"` + key + `"`,
+			"", "", "", "", "", false},
+		{"advert identity on a channel message", groupTextRaw, `"sender_kind":"advert_pubkey","sender_id":"` + key + `"`,
+			"", "", "", "", "", false},
+		{"telemetry reply from the relay of a response", "0541abcd114a001122334455", `"sender_kind":"telemetry_reply","sender_id":"abcd` + strings.Repeat("ab", 30) + `"`,
+			"relay", "abcd", "", "", "", true},
+		{"telemetry reply on a response without a source", "0500114a", `"sender_kind":"telemetry_reply","sender_id":"` + key + `"`,
+			"", "", "", "", "", false},
+		{"trace reply with a 1-byte id", traceRaw, `"sender_kind":"trace_reply","sender_id":"0a"`,
+			"", "", "", "", "", false},
+		{"trace reply, upper case", traceRaw, `"sender_kind":"trace_reply","sender_id":"0A1B"`,
+			"trace_reply", "0a1b", "", "", "", false},
+		{"telemetry reply with text after the first byte", responseRaw, `"sender_kind":"telemetry_reply","sender_id":"4a FORGED"`,
+			"direct_hash", "4a", "4a", "", "", true},
+		{"channel name on an ack", ackRaw, `"sender_kind":"channel_name","sender_id":"Bob"`,
+			"", "", "", "", "", false},
+		{"telemetry reply on a text message", textRaw, `"sender_kind":"telemetry_reply","sender_id":"` + key + `"`,
+			"direct_hash", "4a", "4a", "", "", true},
 		{"anonymous reply without a key", responseRaw, `"sender_kind":"anon_reply","sender_id":"not a key"`,
 			"direct_hash", "4a", "4a", "", "", true},
 	} {
