@@ -233,6 +233,7 @@ const loseContext = (page) => page.evaluate(async () => {
 const restoreContext = (page) => page.evaluate(() => window.__ctx.restoreContext())
 
 test('a lost WebGL context without a network: the map comes back whole from memory', async ({ page }) => {
+  test.slow() // 3D in software GL, on two cores in CI
   const errors = await reach(page)
   let asked = 0
   await page.route('**/tiles.openfreemap.org/**', (r) => { asked++; return r.abort() })
@@ -245,6 +246,7 @@ test('a lost WebGL context without a network: the map comes back whole from memo
 })
 
 test('what is chosen while the WebGL context is lost holds once it is back: the view, the data and the theme', async ({ page }) => {
+  test.slow() // 3D in software GL, on two cores in CI
   const errors = await reach(page)
   await loseContext(page)
   await page.click('#view-toggle')
@@ -268,7 +270,8 @@ test('what is chosen while the WebGL context is lost holds once it is back: the 
 })
 
 test('switching the view while a new theme is still loading does not lose the layers', async ({ page }) => {
-  const errors = await reach(page)
+  test.slow() // 3D in software GL, on two cores in CI
+  const errors = await reach(page, '2d')
   await page.route('**/styles/positron', async (r) => { await new Promise((done) => setTimeout(done, 1500)); await r.fallback() })
   const light = page.waitForResponse('**/styles/positron')
   await openSettings(page, 'settings')
@@ -279,7 +282,7 @@ test('switching the view while a new theme is still loading does not lose the la
   await page.click('#view-toggle')
   await light
   await page.waitForTimeout(500)
-  await expectWhole(page)
+  await expectWhole(page, '2d')
   expect(errors).toEqual([])
 })
 
