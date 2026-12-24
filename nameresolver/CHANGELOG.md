@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/efiten/core-hunter/compare/nameresolver-v1.1.2...nameresolver-v1.1.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** update ws to 8.23.4 and ip-address to 10.7.8 ([#822](https://github.com/efiten/core-hunter/issues/822)) ([b0aa693](https://github.com/efiten/core-hunter/commit/b0aa6939a4591976847e452600a3014770640fdc))
+
 ## [1.1.2](https://github.com/efiten/core-hunter/compare/nameresolver-v1.1.1...nameresolver-v1.1.2) (2026-12-24)
 
 

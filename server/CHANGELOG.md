@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.2](https://github.com/efiten/core-hunter/compare/server-v1.12.1...server-v1.12.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **server:** build with Go 1.26.12 ([#820](https://github.com/efiten/core-hunter/issues/820)) ([0cfd3d2](https://github.com/efiten/core-hunter/commit/0cfd3d25d07f815df33bcca556d3d09cccf90006))
+
 ## [1.12.1](https://github.com/efiten/core-hunter/compare/server-v1.12.0...server-v1.12.1) (2026-12-24)
 
 
