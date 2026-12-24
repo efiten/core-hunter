@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.2](https://github.com/efiten/core-hunter/compare/web-v1.29.1...web-v1.29.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **map:** update MapLibre to 5.24.2 ([#825](https://github.com/efiten/core-hunter/issues/825)) ([f484167](https://github.com/efiten/core-hunter/commit/f484167b4c9cea6ca56f822ac8d3a7aa88971f04))
+
 ## [1.29.1](https://github.com/efiten/core-hunter/compare/web-v1.29.0...web-v1.29.1) (2026-12-24)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.33.2](https://github.com/efiten/core-hunter/compare/app-v1.33.1...app-v1.33.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** update ws to 8.23.4 and ip-address to 10.7.8 ([#822](https://github.com/efiten/core-hunter/issues/822)) ([b0aa693](https://github.com/efiten/core-hunter/commit/b0aa6939a4591976847e452600a3014770640fdc))
+* **map:** update MapLibre to 5.24.2 ([#825](https://github.com/efiten/core-hunter/issues/825)) ([f484167](https://github.com/efiten/core-hunter/commit/f484167b4c9cea6ca56f822ac8d3a7aa88971f04))
+
 ## [1.33.1](https://github.com/efiten/core-hunter/compare/app-v1.33.0...app-v1.33.1) (2026-12-24)
 
 
