@@ -117,6 +117,17 @@ type payload struct {
 	} `json:"gps"`
 }
 
+// ErrFrameTooLong is returned for a frame no radio can have sent.
+var ErrFrameTooLong = errors.New("raw is longer than a frame")
+
+// Sizes from the firmware (src/MeshCore.h): MAX_TRANS_UNIT and
+// MAX_PACKET_PAYLOAD. A label comes out of one payload or is a name of at most
+// 32 bytes, and each one is served again on every request for its row.
+const (
+	maxFrameHex   = 2 * 255
+	maxLabelBytes = 184
+)
+
 // nodeIDRe is a public key or a leading part of one, 2 bytes or more.
 var nodeIDRe = regexp.MustCompile(`^([0-9a-f]{2}){2,32}$`)
 
@@ -140,11 +151,14 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 	if err != nil {
 		return Reception{}, err
 	}
+	if len(p.Raw) > maxFrameHex {
+		return Reception{}, ErrFrameTooLong
+	}
 	raw := strings.ToLower(p.Raw)
 	c := meshpacket.Classify(raw)
 	r := Reception{
 		HunterPubkey: strings.ToLower(p.OriginID),
-		HunterName:   p.Origin,
+		HunterName:   clip(p.Origin, maxLabelBytes),
 		RxAt:         rxAt,
 		IngestedAt:   ingestedAt,
 		SNR:          p.SNR,
@@ -154,7 +168,7 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 		SenderRole:   c.SenderRole,
 		SenderKind:   c.SenderKind,
 		SenderID:     c.SenderID,
-		SenderLabel:  c.SenderLabel,
+		SenderLabel:  clip(c.SenderLabel, maxLabelBytes),
 		IsDirect:     c.IsDirect,
 		Hops:         c.Hops,
 		Lat:          *p.GPS.Lat,
@@ -164,14 +178,15 @@ func ParsePayload(topic string, body []byte, ingestedAt string) (Reception, erro
 		Source:       SourceSite,
 	}
 	if c.PacketType == "GroupText" {
-		r.ChannelName = p.ChannelName
+		r.ChannelName = clip(p.ChannelName, maxLabelBytes)
 	}
 	id := strings.ToLower(p.SenderID)
 	switch {
 	case p.SenderKind == "channel_name" && p.SenderID != "" && c.PacketType == "GroupText" && c.SenderKind == "" && c.Hops == 0:
 		// the name inside a message the app had the channel key for; the app
 		// sends it as both id and label
-		r.SenderKind, r.SenderID, r.SenderLabel, r.IsDirect = p.SenderKind, p.SenderID, p.SenderID, true
+		name := clip(p.SenderID, maxLabelBytes)
+		r.SenderKind, r.SenderID, r.SenderLabel, r.IsDirect = p.SenderKind, name, name, true
 	case !nodeIDRe.MatchString(id):
 	case p.SenderKind == "trace_reply" && c.PacketType == "Trace",
 		(p.SenderKind == "telemetry_reply" || p.SenderKind == "anon_reply") && c.PacketType == "Response" &&
@@ -224,6 +239,9 @@ func ParseObs(topic string, body []byte, ingestedAt, source string) (Reception, 
 	if err != nil {
 		return Reception{}, err
 	}
+	if len(o.Raw) > maxFrameHex {
+		return Reception{}, ErrFrameTooLong
+	}
 	raw := strings.ToLower(o.Raw)
 	c := meshpacket.Classify(raw)
 	return Reception{
@@ -236,7 +254,7 @@ func ParseObs(topic string, body []byte, ingestedAt, source string) (Reception, 
 		PacketType:   c.PacketType,
 		SenderKind:   c.SenderKind,
 		SenderID:     c.SenderID,
-		SenderLabel:  c.SenderLabel,
+		SenderLabel:  clip(c.SenderLabel, maxLabelBytes),
 		SenderRole:   c.SenderRole,
 		IsDirect:     c.IsDirect,
 		Hops:         c.Hops,

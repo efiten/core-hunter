@@ -779,9 +779,11 @@ reports no accuracy figure; it is then stored as SQL `NULL`, never as `0` — wh
 accurate fix in the table (#346). Keep the ingestor's `gps` fields pointers for exactly this reason.
 A `lat` outside -90..90 or a `lon` outside -180..180 is dead-lettered as well.
 
-**Size limits.** A message over 4 KiB, or on a topic over 256 bytes, is dropped with a log line and
-not kept anywhere (`server/internal/ingest/ingest.go`). An honest reception is one frame in hex plus
-short labels.
+**Size limits.** A `raw` over 255 bytes is dead-lettered: no radio sends a longer frame. `origin`,
+`channel_name`, the name in `sender_id` and the name in an advert are cut to 184 bytes, the largest
+payload. Both also hold for `wardriver/obs` (#735). A message over
+4 KiB, or on a topic over 256 bytes, is dropped with a log line and not kept anywhere
+(`server/internal/ingest/ingest.go`). An honest reception is one frame in hex plus short labels.
 
 ### Other brokers, and the wardrive format (#554)
 
