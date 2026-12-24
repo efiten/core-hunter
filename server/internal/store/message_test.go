@@ -140,6 +140,24 @@ func TestOriginOnlyTakesTheMinimumWithinTheDriveBeingAskedAbout(t *testing.T) {
 	}
 }
 
+func TestOriginOnlyTakesTheMinimumInsideTheBoxAndTheWindow(t *testing.T) {
+	st := floodStore(t)
+	defer st.Close()
+	for _, q := range []string{
+		`UPDATE hunter_receptions SET lat = 51, lon = 4`,
+		`UPDATE hunter_receptions SET rx_at = '2020-01-01T00:00:00Z' WHERE hops = 4`,
+		`UPDATE hunter_receptions SET lat = 40 WHERE hops = 5`,
+	} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := ids(t, st, Filter{OriginOnly: true, From: "2021-01-01T00:00:00Z", HasBBox: true, MinLat: 50, MaxLat: 52, MinLon: 3, MaxLon: 5})
+	if len(got) != 2 || got[0] != 6 || got[1] != 6 {
+		t.Fatalf("want both 6-hash copies, got %v", got)
+	}
+}
+
 func TestOriginOnlyDoesNotInheritTheHopFilter(t *testing.T) {
 	// A hop filter is a display choice, not a description of the drive.
 	// Inheriting it into the comparison would leave one copy per message, make

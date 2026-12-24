@@ -62,6 +62,8 @@ type Filter struct {
 	SenderClasses []string
 	Limit         int
 	Offset        int
+	// byTime is for the inner pass of OriginOnly, see where().
+	byTime bool
 }
 
 type Point struct {
@@ -84,6 +86,11 @@ type Point struct {
 func (f Filter) where() (string, []any) {
 	conds := []string{"1=1"}
 	var args []any
+	// With a start time ?origin=1 is read by time, in both passes: the index on
+	// lat goes through everything ever stored in the box, the one on message_id
+	// through every copy of each message. The + below keeps SQLite off them. A
+	// small box over a long window pays for that.
+	byTime := f.byTime || (f.OriginOnly && f.From != "")
 	if f.Hops != nil {
 		conds = append(conds, "hops = ?")
 		args = append(args, *f.Hops)
@@ -97,7 +104,11 @@ func (f Filter) where() (string, []any) {
 		conds = append(conds, "packet_type IN ("+strings.Join(ph, ",")+")")
 	}
 	if f.HasBBox {
-		conds = append(conds, "lat BETWEEN ? AND ?", "lon BETWEEN ? AND ?")
+		lat := "lat BETWEEN ? AND ?"
+		if byTime {
+			lat = "+" + lat
+		}
+		conds = append(conds, lat, "lon BETWEEN ? AND ?")
 		args = append(args, f.MinLat, f.MaxLat, f.MinLon, f.MaxLon)
 	}
 	if f.From != "" {
@@ -151,11 +162,16 @@ func (f Filter) where() (string, []any) {
 		inner := f
 		inner.OriginOnly = false
 		inner.Hops = nil
+		inner.byTime = byTime
+		msg := "message_id"
+		if byTime {
+			msg = "+message_id"
+		}
 		iw, iargs := inner.where()
 		// Grouped once, not looked up per row: the copies of one message are
 		// what a flood has thousands of. The + keeps SQLite from walking the
 		// whole message_id index for it, whatever time window was asked for.
-		conds = append(conds, `(message_id, hops) IN (
+		conds = append(conds, `(`+msg+`, hops) IN (
 			SELECT message_id, MIN(hops) FROM hunter_receptions
 			WHERE +message_id <> '' AND `+iw+`
 			GROUP BY +message_id HAVING COUNT(*) > 1
