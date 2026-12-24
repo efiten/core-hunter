@@ -32,7 +32,7 @@ const BLOCKED = [
 // promise (not the body) is cached so concurrent tests share the one fetch,
 // and a failure is not cached — the next test retries rather than inheriting
 // a permanent empty Leaflet.
-const CDN = ['https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js', 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css']
+const CDN = ['https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js', 'https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css']
 const cdnCache = new Map()
 function cdnBody(url) {
   if (!cdnCache.has(url)) {
@@ -282,3 +282,6 @@ export async function tapGlyph(page, key = null, kind = 'advert') {
   expect(pt, `no ${kind} glyph for ${k}`).not.toBeNull()
   await page.mouse.click(pt.x, pt.y)
 }
+
+// A terrarium DEM tile that is 500 m high everywhere.
+export const DEM_500M = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAB/klEQVR42u3TQQ0AAAgDsVnHMwL2xwJNquCSy2zgLQkwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADIABVMAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABMIAEGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAbAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHgKGK3FdzZ3AqBAAAAAElFTkSuQmCC', 'base64')

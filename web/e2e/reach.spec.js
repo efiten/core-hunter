@@ -1,4 +1,4 @@
-import { test, expect, mapSettled, setNodePos, openSettings, glyphs, expectGlyphs, tapGlyph } from './fixtures.js'
+import { test, expect, mapSettled, setNodePos, openSettings, glyphs, expectGlyphs, tapGlyph, DEM_500M } from './fixtures.js'
 
 // #603: the third stop of Node positions draws every repeater's reach at
 // once: one ray per hearing attributed to it, from the ▲ (or the ● estimate
@@ -374,4 +374,27 @@ test('a bare 5xx says the map server is unreachable, not the registry (#591)', a
   await page.goto('/?mode=points&lat=51&lon=4&z=13&nodepos=reach')
   await expect(page.locator('#nodepos-key')).toHaveText(/Map server unreachable/, { timeout: 10000 })
   await expect.poll(() => rays(page), { timeout: 10000 }).toBe(11)
+})
+
+// MapLibre gives the height above sea level, so rays filled before the terrain
+// is there lie that far under it. The DEM here is 500 m everywhere.
+test('in 3D the rays stand on the terrain once it has loaded', async ({ page }) => {
+  let release
+  const raysDrawn = new Promise((done) => { release = done })
+  await page.route('**/s3.amazonaws.com/elevation-tiles-prod/**', async (r) => {
+    await raysDrawn
+    await r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: DEM_500M })
+  })
+  await page.goto('/?mode=points&view=3d&nodepos=reach&lat=51&lon=4&z=13&from=2026-09-06T00:00&to=2026-09-07T00:00')
+  await page.waitForFunction(() => window.maplibregl)
+  await page.evaluate(() => {
+    const M = window.maplibregl.MercatorCoordinate, from = M.fromLngLat
+    // MapLibre calls this one too, so only the ray layer's calls count.
+    window.__alts = []
+    M.fromLngLat = (at, alt) => { if (alt !== undefined && new Error().stack.includes('raylayer.js')) window.__alts.push(alt); return from.call(M, at, alt) }
+  })
+  await expect.poll(() => page.evaluate(() => window.__rayCount()), { timeout: 10000 }).toBe(11)
+  release()
+  // The last fill: 11 rays, both ends. A closed range has no refresh that could put it right.
+  await expect.poll(() => page.evaluate(() => window.__alts.length < 22 ? null : Math.round(Math.min(...window.__alts.slice(-22)))), { timeout: 10000 }).toBeGreaterThan(400)
 })

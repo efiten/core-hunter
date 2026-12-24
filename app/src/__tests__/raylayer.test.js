@@ -144,7 +144,7 @@ function stateGl() {
       [C.BLEND_DST_ALPHA]: blend[3], [C.DEPTH_FUNC]: depthFunc, [C.DEPTH_WRITEMASK]: depthMask })[p],
     createShader: () => ({}), shaderSource: noop, compileShader: noop, getShaderParameter: () => true,
     createProgram: () => ({}), attachShader: noop, linkProgram: noop, getProgramParameter: () => true,
-    getAttribLocation: () => 0, getUniformLocation: () => ({}), createBuffer: () => ({}), bindBuffer: noop, bufferData: noop,
+    getAttribLocation: () => 0, getUniformLocation: () => ({}), createBuffer: () => ({}), deleteBuffer: noop, deleteProgram: noop, bindBuffer: noop, bufferData: noop,
     useProgram: noop, uniformMatrix4fv: noop, uniform2f: noop, enableVertexAttribArray: noop, vertexAttribPointer: noop, disableVertexAttribArray: noop,
     state: () => ({ blend: on.has(C.BLEND), depthTest: on.has(C.DEPTH_TEST), blendFunc: [...blend], depthFunc, depthMask }),
     drawn: [],
@@ -152,14 +152,108 @@ function stateGl() {
   gl.drawElements = () => gl.drawn.push(gl.state())
   return gl
 }
+const MATRIX = new Float32Array(16).fill(2)
 const drawOnce = (gl) => {
   const rays = createRayLayer('reach-3d', { toMerc })
-  rays.onAdd({ triggerRepaint() {} }, gl)
+  rays.onAdd({ triggerRepaint() {}, on: () => ({ unsubscribe() {} }) }, gl)
   rays.setData([ray([4, 51], [4.01, 51.01])])
-  rays.render(gl, new Float32Array(16))
+  rays.render(gl, { defaultProjectionData: { mainMatrix: MATRIX } })
 }
 
+// A map with a terrain mesh: height() is the ground everywhere, and lookups
+// counts what a fill asks for. It has no queryTerrainElevation, which works out
+// the tiles in view again on every call (MapLibre 5).
+const terrainMap = (height) => {
+  const on = {}
+  const m = {
+    lookups: 0, triggerRepaint() {},
+    on: (type, cb) => { on[type] = cb; return { unsubscribe: () => { delete on[type] } } },
+    fire: (type, e) => on[type] && on[type](e),
+    listening: () => Object.keys(on),
+    getTerrain: () => (m.terrain ? { source: 'dem' } : null),
+    zoom: 11,
+    terrain: { tileManager: { getRenderableTiles: () => [m.zoom - 1, m.zoom].map((z) => ({ tileID: { canonical: { z } } })) }, getElevationForLngLatZoom: (at, zoom) => { m.lookups++; m.asked = [at, zoom]; return height() } },
+  }
+  return m
+}
+describe('the ground under the rays', () => {
+  const ARGS = { defaultProjectionData: { mainMatrix: new Float32Array(16) } }
+  const mounted = (height) => {
+    const gl = stateGl(), map = terrainMap(height), hubs = []
+    gl.bufferData = (_t, data) => { if (data instanceof Float32Array && data.length) hubs.push(Math.round(data[2] * 1000)) }
+    const rays = createRayLayer('reach-3d', { toMerc, lngLat: (lon, lat) => ({ lon, lat }) })
+    rays.onAdd(map, gl)
+    rays.setData([ray([4, 51], [4.01, 51.01])])
+    return { gl, map, hubs, rays, draw: () => rays.render(gl, ARGS) }
+  }
+  it('looks the height up at the zoom of the finest mesh tile, for both ends', () => {
+    const { map, hubs } = mounted(() => 500)
+    expect(hubs).toEqual([530])                       // 500 m ground + 30 m mast
+    expect(map.lookups).toBe(2)
+    expect(map.asked).toEqual([{ lon: 4.01, lat: 51.01 }, 11])
+  })
+  it('fills once more after the mesh or a DEM tile came in, and not on any other draw', () => {
+    let height = 0
+    const { map, hubs, draw } = mounted(() => height)
+    draw(); draw()
+    expect(hubs).toEqual([30])
+    height = 500
+    map.fire('sourcedata', { sourceId: 'dem', tile: {} })
+    map.fire('sourcedata', { sourceId: 'dem', tile: {} })
+    draw(); draw()
+    expect(hubs).toEqual([30, 530])
+    map.fire('sourcedata', { sourceId: 'openmaptiles', tile: {} })
+    map.fire('sourcedata', { sourceId: 'dem' })
+    draw()
+    expect(hubs).toEqual([30, 530])
+    map.terrain = null
+    map.fire('terrain', {})
+    draw(); draw()
+    expect(hubs).toEqual([30, 530, 30])
+  })
+  it('fills again when the mesh goes to another zoom on tiles it already had', () => {
+    const { map, hubs, draw } = mounted(() => 0)
+    map.zoom = 9
+    draw(); draw()
+    expect(hubs).toEqual([30, 30])
+    expect(map.asked[1]).toBe(9)
+  })
+  it('waits with the fill while the rays are hidden', () => {
+    const { map, hubs, rays, draw } = mounted(() => 0)
+    rays.setVisible(false)
+    map.fire('terrain', {})
+    draw()
+    expect(hubs).toEqual([30])
+    rays.setVisible(true)
+    draw()
+    expect(hubs).toEqual([30, 30])
+  })
+  it('mounted again without onRemove, it listens once and fills the new buffers', () => {
+    const { gl, map, hubs, rays, draw } = mounted(() => 0)
+    let on = 0
+    map.on = () => { on++; return { unsubscribe: () => { on-- } } }
+    rays.onAdd(map, gl)
+    rays.onAdd(map, gl)
+    expect(on).toBe(2)
+    draw(); draw()
+    expect(hubs).toEqual([30, 30])
+  })
+  it('stops listening when it leaves the map', () => {
+    const { map, rays } = mounted(() => 0)
+    expect(map.listening().sort()).toEqual(['sourcedata', 'terrain'])
+    rays.onRemove()
+    expect(map.listening()).toEqual([])
+  })
+})
+
 describe('drawing the rays', () => {
+  it('projects with the matrix MapLibre 5 hands a custom layer', () => {
+    const gl = stateGl()
+    const matrices = []
+    gl.uniformMatrix4fv = (_loc, _transpose, m) => matrices.push(m)
+    drawOnce(gl)
+    expect(matrices).toEqual([MATRIX])
+  })
   it('blends premultiplied and tests depth without writing it while it draws', () => {
     const gl = stateGl()
     drawOnce(gl)

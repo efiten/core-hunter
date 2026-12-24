@@ -23,7 +23,7 @@ import { createRayLayer } from './raylayer.js'
 import { northResetEase } from './maprail.js'
 import { EXTRUSION_LIGHT_INTENSITY } from './signal.js'
 import { DEM_TILES, DEM_ENCODING, DEM_MAX_ZOOM, DEM_ATTRIBUTION, DEFAULT_EXAGGERATION, hillshadeFor, terrainPlan, reportMapError } from './terrain.js'
-import { STYLE_RETRY_MS, nextStyleAttempt } from './basemapswap.js'
+import { STYLE_RETRY_MS, nextStyleAttempt, onNewStyle, onContextLoss } from './basemapswap.js'
 import { nodeGlyphLayers, nearestGlyph, hitBox, drawTriangle, NODE_GLYPH_SOURCE, NODE_DOT_SOURCE, NODE_DOT_LAYER, NODE_ADVERT_LAYER, NODE_GLYPH_LAYERS, TRI_IMAGE, TRI_W, TRI_H } from './nodeglyphs.js'
 
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -100,6 +100,8 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   // leaves the map flat (terrain.js).
   map.on('error', reportMapError)
   let overlaysReady = false, styleTimer = null, styleAttempt = 0
+  // mounted: the theme the overlays were last mounted on, null for the bare style.
+  let mounted = null, bare = false, contextLost = false
   const readyCbs = []
   // Pending data, applied once the layers exist: a caller that draws before
   // the style has loaded (the first refresh lands before 'load') must not
@@ -120,6 +122,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
       if (nextStyleAttempt(styleAttempt++) === 'retry') {
         map.setStyle(STYLES[currentTheme] || STYLES.dark); afterStyle(addOverlays); armStyleFallback(); return
       }
+      bare = true
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
@@ -178,15 +181,19 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   }
 
   function addOverlays() {
-    clearTimeout(styleTimer); overlaysReady = true
+    if (contextLost) return   // a style that arrives meanwhile goes away again
+    clearTimeout(styleTimer); overlaysReady = true; mounted = bare ? null : currentTheme
     applySky()
     // The style light shades every extrusion face; at MapLibre's default it
     // darkened a bar against its own cell (#412). Re-applied on every style
     // load like the sky, since setStyle drops it.
     if (typeof map.setLight === 'function') map.setLight({ anchor: 'viewport', intensity: EXTRUSION_LIGHT_INTENSITY })
     for (const id of GEO_SOURCES) {
-      if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: pending.get(id) || EMPTY })
+      const data = pending.get(id) || EMPTY
+      if (map.getSource(id)) map.getSource(id).setData(data)
+      else map.addSource(id, { type: 'geojson', data })
     }
+    if (map.getSource('locate-heat')) setHeat(heat)
     if (heat && !map.getSource('locate-heat')) map.addSource('locate-heat', { type: 'image', url: heat.url, coordinates: heat.coordinates })
     const vis = layerVisibility({ mode: layerMode, mode3D: is3D })
     const shown = (on) => ({ visibility: on ? 'visible' : 'none' })
@@ -291,22 +298,22 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     for (const id of LAYER_ORDER) if (map.getLayer(id)) map.moveLayer(id)
     applyFades()
     rays.addTo(map)
-    rays.setVisible(reachOn && is3D)
+    rays.setData((pending.get('reach') || EMPTY).features)
+    // Layers that were already there keep the visibility of before a lost context.
+    applyLayerVisibility()
     // Terrain rides every style load like the sky: setStyle drops the source.
-    demReady = false
+    if (!map.getSource('dem')) demReady = false
     applyTerrain()
     for (const cb of readyCbs) cb()
   }
   // afterStyle runs cb once the new style can take layers: 'styledata', not
-  // 'idle' (#626). Measured against the bundled 4.7.1 with a style whose
+  // 'idle' (#626). Measured against 4.7.1, held on 5.24.2, with a style whose
   // sources never answer: 'styledata' fires once at +23..31 ms with
   // isStyleLoaded() false, and addSource/addLayer there succeed — while
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both
-  // wait on the sources rather than on the style. No guard against the old
-  // style is needed: 'styledata' cannot fire before setStyle has begun
-  // applying, unlike isStyleLoaded(), which reads true for the previous style
-  // right up until it does.
-  function afterStyle(cb) { map.once('styledata', cb) }
+  // wait on the sources rather than on the style. onNewStyle
+  // (basemapswap.js) skips the 'styledata' of the old style.
+  function afterStyle(cb) { onNewStyle(map, cb) }
 
   // setView(m, v): the layer mode and the 3D flag together, applied once
   // (the app's #336). Only a change that crosses the 2D/3D line moves the
@@ -350,7 +357,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   let reachOn = false
   const rays = createRayLayer('reach-3d', {
     toMerc: (lon, lat, alt) => maplibregl.MercatorCoordinate.fromLngLat([lon, lat], alt),
-    elevation: (lon, lat) => (typeof map.queryTerrainElevation === 'function' && map.getTerrain && map.getTerrain() ? (map.queryTerrainElevation([lon, lat]) || 0) : 0),
+    lngLat: (lon, lat) => new maplibregl.LngLat(lon, lat),
   })
   function applyReachVisibility() {
     if (map.getLayer('reach')) map.setLayoutProperty('reach', 'visibility', reachOn && !is3D ? 'visible' : 'none')
@@ -536,17 +543,32 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     }
   }
 
-  return {
-    map,
-    setTheme(next) {
-      currentTheme = next
-      overlaysReady = false
-      // This swap gets its own retry before the bare fallback (#626).
-      styleAttempt = 0
-      map.setStyle(STYLES[next] || STYLES.dark)
+  onContextLoss(map, {
+    lost() { contextLost = true; overlaysReady = false; demReady = false; clearTimeout(styleTimer) },
+    // The style document MapLibre put back came from memory, so it stays, unless
+    // the theme moved on, or it is the bare one or none. No fallback timer: in
+    // the background no frame loads it, and the timer would run out on it.
+    restored() {
+      contextLost = false
+      if (!map.style || mounted !== currentTheme) { setTheme(currentTheme, { diff: false }); return }
       afterStyle(addOverlays)
-      armStyleFallback()
     },
+  })
+  function setTheme(next, { diff = true } = {}) {
+    currentTheme = next
+    if (contextLost) return   // restored() swaps it in
+    overlaysReady = false
+    bare = false
+    mounted = null
+    // This swap gets its own retry before the bare fallback (#626).
+    styleAttempt = 0
+    map.setStyle(STYLES[next] || STYLES.dark, { diff })
+    afterStyle(addOverlays)
+    armStyleFallback()
+  }
+
+  return {
+    map, setTheme,
     onOverlaysReady(cb) { readyCbs.push(cb); if (overlaysReady) cb() },
     isReady() { return overlaysReady },
     setData, setHeat, syncSize, setHexSizes,

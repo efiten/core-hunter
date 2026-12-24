@@ -50,7 +50,7 @@ export async function renderHeardImage({ model, routes, cells, text, tokens, map
   document.body.append(box)
   const map = new maplib.Map({
     container: box, style: EXPORT_STYLE, interactive: false, attributionControl: false,
-    fadeDuration: 0, preserveDrawingBuffer: true, pixelRatio: 1,
+    fadeDuration: 0, canvasContextAttributes: { preserveDrawingBuffer: true }, pixelRatio: 1,
   })
   try {
     // The hosted style, or the bare ground when it cannot be had: the lines

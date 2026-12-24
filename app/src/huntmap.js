@@ -19,7 +19,7 @@ import { pickName } from './feed.js'
 import { skyForHour, currentHour } from './sky.js'
 import { DEM_TILES, DEM_ENCODING, DEM_MAX_ZOOM, DEM_ATTRIBUTION, DEFAULT_EXAGGERATION, hillshadeFor, terrainPlan, reportMapError } from './terrain.js'
 import { followAfter, paddingAction } from './rotation.js'
-import { STYLE_RETRY_MS, nextStyleAttempt } from './basemapswap.js'
+import { STYLE_RETRY_MS, nextStyleAttempt, onNewStyle, onContextLoss } from './basemapswap.js'
 import { noiseFill, withNoise, noiseSpotFC, noiseRadius, noiseLabelItems, NOISE_SPOT_BLUR, NOISE_SPOT_OPACITY } from './noise.js'
 
 // Map layer — MapLibre GL (#147). Migrated from Leaflet + leaflet-rotate: native
@@ -83,8 +83,8 @@ export const LAYER_ORDER = [
 // Ceiling for the two-finger tilt gesture (#333). MapLibre's own default
 // maxPitch is 60 — the same value the FAB eases to (PITCH_3D, maplayers.js) —
 // so without this the gesture bottomed out exactly where the FAB left off and
-// the camera could never look along the ground. 85 is MapLibre's hard maximum
-// (86+ throws "maxPitch must be less than or equal to 85"); 90 is not offered
+// the camera could never look along the ground. 85 is our own
+// choice since MapLibre 5, which takes more (4.x threw at 86); 90 is not offered
 // because a camera level with the horizon projects to infinity.
 // PITCH_3D deliberately stays 60: the FAB is the introduction to 3D, and the
 // gesture is what takes you the rest of the way. Those two compose because
@@ -182,27 +182,17 @@ export function createHuntMap(containerId) {
   const sent = lastSent()
   const put = (id, data) => { if (sent.isNew(id, data)) map.getSource(id).setData(data) }
   // The rays of the last draw, kept so a tick that builds the same ones hands
-  // over the same object (sameFeatures), and whether the mesh was on when the
-  // 3D buffers were last filled.
-  let lastRays = EMPTY, raysOnMesh = false
+  // over the same object (sameFeatures).
+  let lastRays = EMPTY
   // A reception's attribution by reach (#661, attribution.js): app.js works it
   // out every tick and puts it on the row as _attr, so the stars, the dots and
   // the node-position layer place a relay id exactly as the HUD names it.
   const attributionOf = (pt) => pt._attr || null
   const rays = createRayLayer('reach-3d', {
     toMerc: (lon, lat, alt) => maplibregl.MercatorCoordinate.fromLngLat([lon, lat], alt),
-    elevation: (lon, lat) => (typeof map.queryTerrainElevation === 'function' && map.getTerrain && map.getTerrain() ? (map.queryTerrainElevation([lon, lat]) || 0) : 0),
+    lngLat: (lon, lat) => new maplibregl.LngLat(lon, lat),
   })
-  // The 3D rays read the terrain height under both ends when their buffers
-  // are filled, and the mesh's tiles arrive after it is switched on. So with
-  // the mesh on they are filled on every draw, as before, and once more on the
-  // first draw after it went off; otherwise only when the rays changed.
-  function putRays3D(fc) {
-    const mesh = !!(map.getTerrain && map.getTerrain())
-    const changed = sent.isNew('reach-3d', fc)
-    if (changed || mesh || raysOnMesh) rays.setData(fc.features)
-    raysOnMesh = mesh
-  }
+  function putRays3D(fc) { if (sent.isNew('reach-3d', fc)) rays.setData(fc.features) }
   const coverageOn = () => nodeLayerMode === 'reach'
   function applyReachVisibility() {
     if (map.getLayer('reach')) map.setLayoutProperty('reach', 'visibility', coverageOn() && !mode3D ? 'visible' : 'none')
@@ -554,6 +544,8 @@ export function createHuntMap(containerId) {
   // timer (armStyleFallback) uses it so a stuck basemap style can't leave the
   // map blank — the overlays must not be gated on a third-party basemap.
   let overlaysReady = false, styleTimer = null, styleAttempt = 0
+  // mounted: the style the overlays were last mounted on, null for the bare one.
+  let mounted = null, bare = false, contextLost = false
   function armStyleFallback() {
     clearTimeout(styleTimer)
     styleTimer = setTimeout(() => {
@@ -567,10 +559,11 @@ export function createHuntMap(containerId) {
       if (nextStyleAttempt(styleAttempt++) === 'retry') {
         map.setStyle(styleFor()); afterStyle(addOverlays); armStyleFallback(); return
       }
+      bare = true
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
-  // Sky (#397). setStyle DROPS the sky — measured against the bundled 4.7.1:
+  // Sky (#397). setStyle DROPS the sky — measured against 4.7.1:
   // getSky() returns null after a style swap — so this cannot be a one-off at
   // construction. It is re-applied from addOverlays, which is the one hook that
   // runs on every style load: initial, theme switch (applyBasemap) and the bare
@@ -645,7 +638,8 @@ export function createHuntMap(containerId) {
   const visibleLayers = () => withNoise(layerVisibility({ mode, mode3D }), noiseSamples !== null)
 
   function addOverlays() {
-    clearTimeout(styleTimer); overlaysReady = true
+    if (contextLost) return   // a style that arrives meanwhile goes away again
+    clearTimeout(styleTimer); overlaysReady = true; mounted = bare ? null : styleFor()
     applySky()
     // The style light shades every extrusion face; at MapLibre's default it
     // darkened a bar against its own cell (#412). Re-applied here like the
@@ -699,7 +693,7 @@ export function createHuntMap(containerId) {
     // the 2D basemap) — only present on the hosted OpenFreeMap style, not the
     // bare fallback, hence the source guard.
     // Terrain rides every style load like the sky: setStyle drops the source.
-    demReady = false
+    if (!map.getSource('dem')) demReady = false
     applyTerrain()
     if (map.getSource('openmaptiles') && !map.getLayer('buildings-3d')) {
       // minzoom 13, not 14: OpenFreeMap's own TileJSON declares the `building`
@@ -821,25 +815,29 @@ export function createHuntMap(containerId) {
     nodePosSig = null
     // The same for every source put() writes and for the rays' buffers: a
     // style swap brought them back empty, so nothing counts as sent.
-    sent.clear(); raysOnMesh = false
+    sent.clear()
+    // A ring that was running at the loss has nothing left to end it.
+    for (const id of ['pulse', 'pulse-3d']) map.getSource(id).setData(EMPTY)
+    // Layers that were already there keep the visibility of before a lost context.
+    applyLayerVisibility()
+    applyNodeLayerVisibility()
+    if (map.getLayer('buildings-3d')) map.setLayoutProperty('buildings-3d', 'visibility', mode3D ? 'visible' : 'none')
     draw()
   }
   // Initial style: 'load' fires once when the first style is ready. A theme
-  // switch (setStyle) does NOT re-fire 'load'/'style.load' — only 'styledata' —
-  // so applyBasemap re-adds the overlays via afterStyle once the new style
+  // switch (setStyle) does NOT re-fire 'load', so
+  // applyBasemap re-adds the overlays via afterStyle once the new style
   // finishes. addOverlays is idempotent (guards on existing source/layer).
   // afterStyle runs cb once the new style can take layers. That is 'styledata',
-  // not 'idle' (#626). Measured against the bundled 4.7.1 with a style whose
+  // not 'idle' (#626). Measured against 4.7.1, held on 5.24.2, with a style whose
   // sources never answer: 'styledata' fires once at +23..31 ms with
   // isStyleLoaded() false, and addSource/addLayer there succeed — while
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both
   // wait on the sources rather than on the style. Waiting for 'idle' is what
   // left the map on a flat background for twelve seconds on a slow link.
   //
-  // No guard against the OLD style is needed: 'styledata' cannot fire before
-  // setStyle has begun applying, unlike isStyleLoaded(), which reads true for
-  // the previous style right up until it does.
-  function afterStyle(cb) { map.once('styledata', cb) }
+  // onNewStyle (basemapswap.js) skips the 'styledata' of the old style.
+  function afterStyle(cb) { onNewStyle(map, cb) }
   // mountBare adds the overlays onto the inline bare fallback style. An inline
   // style applies SYNCHRONOUSLY and emits no styledata/idle/style.load event
   // (and the map never reaches 'idle' when it got here stuck mid-load), so poll
@@ -1431,14 +1429,17 @@ export function createHuntMap(containerId) {
   // Node-position layer (#197): the registry set is fetched once by app.js and
   // handed over whole; bounds filtering happens here per tick.
   function setNodePositions(nodes) { nodePositions = Array.isArray(nodes) ? nodes : []; draw() }
-  // The layer's stop (nodeposmode.js): off, positions, or positions + reach.
-  function setNodeLayer(m) {
-    nodeLayerMode = m === 'reach' || m === 'positions' ? m : 'off'
-    if (!coverageOn()) coverageSel.clear()
+  function applyNodeLayerVisibility() {
     for (const id of ['nodedrift', 'nodecircle-search', 'nodecircle-drift', ...NODE_GLYPH_LAYERS]) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', nodeLayerOn() ? 'visible' : 'none')
     }
     applyReachVisibility()
+  }
+  // The layer's stop (nodeposmode.js): off, positions, or positions + reach.
+  function setNodeLayer(m) {
+    nodeLayerMode = m === 'reach' || m === 'positions' ? m : 'off'
+    if (!coverageOn()) coverageSel.clear()
+    applyNodeLayerVisibility()
     nodePosSig = null
     draw()
   }
@@ -1454,7 +1455,21 @@ export function createHuntMap(containerId) {
     applyLayerVisibility()
     draw()
   }
-  function applyBasemap() { overlaysReady = false; styleAttempt = 0; map.setStyle(styleFor()); afterStyle(addOverlays); armStyleFallback() }
+  onContextLoss(map, {
+    lost() { contextLost = true; overlaysReady = false; demReady = false; clearTimeout(styleTimer) },
+    // The style document MapLibre put back came from memory, so it stays, unless
+    // the theme moved on, or it is the bare one or none. No fallback timer: in
+    // the background no frame loads it, and the timer would run out on it.
+    restored() {
+      contextLost = false
+      if (!map.style || mounted !== styleFor()) { applyBasemap({ diff: false }); return }
+      afterStyle(addOverlays)
+    },
+  })
+  function applyBasemap({ diff = true } = {}) {
+    if (contextLost) return   // restored() swaps it in
+    overlaysReady = false; bare = false; mounted = null; styleAttempt = 0; map.setStyle(styleFor(), { diff }); afterStyle(addOverlays); armStyleFallback()
+  }
   // Pan to a reception, no popup: the ticker row that triggers this (#309) sits
   // over the map on a phone, and a popup on top of it would cover the very list
   // the user is scrubbing. The highlight ring (setHighlight, driven by the
