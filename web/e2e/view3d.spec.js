@@ -205,7 +205,8 @@ test('a ray of the custom layer lands where the map projects it, on terrain too'
 // A phone can take the WebGL context away. MapLibre restores its own style, not
 // the ray layer, and until then it has no style to read.
 const R = 'aa'.repeat(32)
-async function reach3D(page) {
+// In 2D there is no terrain to wait for, which is what software GL is slow at.
+async function reach(page, view = '3d') {
   await page.setViewportSize({ width: 960, height: 480 }) // terrain in software GL: a small map keeps up
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -215,13 +216,13 @@ async function reach3D(page) {
     sender_kind: 'advert_pubkey', sender_role: 'Repeater', sender_label: '', hunter_name: 'H', packet_type: 'Advert', rx_at: '2026-09-06T10:00:00Z' })) } }))
   await page.route('**/api/nodes/positions*', (r) => r.fulfill({ json: { nodes: [{ pubkey: R, name: 'Z', lat: 51.0005, lon: 4.0005 }] } }))
   await page.route('**/s3.amazonaws.com/elevation-tiles-prod/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: DEM_500M }))
-  await page.goto('/?mode=points&view=3d&nodepos=reach&lat=51&lon=4&z=14&from=2026-09-06T00:00&to=2026-09-07T00:00')
-  await expectWhole(page)
+  await page.goto(`/?mode=points&view=${view}&nodepos=reach&lat=51&lon=4&z=14&from=2026-09-06T00:00&to=2026-09-07T00:00`)
+  await expectWhole(page, view)
   return errors
 }
 const state = (page) => page.evaluate(() => ({ rays: window.__rayCount(), rayLayer: window.__layerVisible('reach-3d'), points: window.__featureCount('points'),
-  pillars: window.__layerVisible('points-3d'), mesh: window.__terrain().mesh }))
-const expectWhole = (page) => expect.poll(() => state(page), { timeout: 15000 }).toEqual({ rays: 3, rayLayer: true, points: 3, pillars: true, mesh: true })
+  pillars: window.__layerVisible('points-3d'), dots: window.__layerVisible('points'), mesh: window.__terrain().mesh }))
+const expectWhole = (page, view = '3d') => expect.poll(() => state(page), { timeout: 15000 }).toEqual({ rays: 3, rayLayer: true, points: 3, pillars: view === '3d', dots: view !== '3d', mesh: view === '3d' })
 const loseContext = (page) => page.evaluate(async () => {
   const cv = document.querySelector('#map canvas')
   window.__ctx = cv.getContext('webgl2').getExtension('WEBGL_lose_context')
@@ -232,7 +233,7 @@ const loseContext = (page) => page.evaluate(async () => {
 const restoreContext = (page) => page.evaluate(() => window.__ctx.restoreContext())
 
 test('a lost WebGL context without a network: the map comes back whole from memory', async ({ page }) => {
-  const errors = await reach3D(page)
+  const errors = await reach(page)
   let asked = 0
   await page.route('**/tiles.openfreemap.org/**', (r) => { asked++; return r.abort() })
   await page.route('**/api/**', (r) => r.abort())
@@ -244,7 +245,7 @@ test('a lost WebGL context without a network: the map comes back whole from memo
 })
 
 test('what is chosen while the WebGL context is lost holds once it is back: the view, the data and the theme', async ({ page }) => {
-  const errors = await reach3D(page)
+  const errors = await reach(page)
   await loseContext(page)
   await page.click('#view-toggle')
   await page.evaluate(() => window.__refresh())
@@ -267,7 +268,7 @@ test('what is chosen while the WebGL context is lost holds once it is back: the 
 })
 
 test('switching the view while a new theme is still loading does not lose the layers', async ({ page }) => {
-  const errors = await reach3D(page)
+  const errors = await reach(page)
   await page.route('**/styles/positron', async (r) => { await new Promise((done) => setTimeout(done, 1500)); await r.fallback() })
   const light = page.waitForResponse('**/styles/positron')
   await openSettings(page, 'settings')
@@ -295,7 +296,7 @@ const ground = (page) => page.evaluate(() => window.__paint('bg', 'background-co
 test('a WebGL context restored in the background keeps its basemap, however long that takes', async ({ page }) => {
   await shortRetry(page)
   await page.route('**/styles/dark', (r) => r.fulfill(styleOf('#123456')))
-  await reach3D(page)
+  await reach(page, '2d')
   expect(await ground(page)).toBe('#123456')
   await loseContext(page)
   // A page in the background gets no frames, while its timers run.
@@ -307,7 +308,7 @@ test('a WebGL context restored in the background keeps its basemap, however long
   await restoreContext(page)
   await page.waitForTimeout(3000) // the retry and the bare fallback would both have run
   await page.evaluate(() => window.__show())
-  await expectWhole(page)
+  await expectWhole(page, '2d')
   expect(await ground(page)).toBe('#123456')
 })
 
@@ -315,7 +316,7 @@ test('a theme that arrives while the WebGL context is lost is the one that stand
   let answer
   const asked = new Promise((done) => { answer = done })
   await page.route('**/styles/positron', (r) => new Promise((done) => answer(async () => { await r.fulfill(styleOf('#fedcba')); done() })))
-  await reach3D(page)
+  await reach(page, '2d')
   await openSettings(page, 'settings')
   await page.click('#theme-toggle')
   await page.click('#ss-close')
@@ -327,30 +328,30 @@ test('a theme that arrives while the WebGL context is lost is the one that stand
   await page.waitForTimeout(500)
   await restoreContext(page)
   await expect.poll(() => ground(page), { timeout: 8000 }).toBe('#fedcba')
-  await expectWhole(page)
+  await expectWhole(page, '2d')
 })
 
 test('a map on the bare fallback asks for its basemap again after a lost WebGL context', async ({ page }) => {
   await shortRetry(page)
   await page.route('**/styles/positron', (r) => r.abort())
-  await reach3D(page)
+  await reach(page, '2d')
   await openSettings(page, 'settings')
   await page.click('#theme-toggle')
   await page.click('#ss-close')
   await page.waitForTimeout(3000)
-  await expectWhole(page)
+  await expectWhole(page, '2d')
   await page.unroute('**/styles/positron')
   await page.route('**/styles/positron', (r) => r.fulfill(styleOf('#fedcba')))
   await loseContext(page)
   await restoreContext(page)
   await expect.poll(() => ground(page), { timeout: 8000 }).toBe('#fedcba')
-  await expectWhole(page)
+  await expectWhole(page, '2d')
 })
 
 test('a basemap whose sprite never answers still leaves the data on the bare fallback', async ({ page }) => {
   await shortRetry(page)
   await page.route('**/styles/dark', (r) => { const s = styleOf('#123456'); s.json.sprite = 'https://tiles.openfreemap.org/hang/sprite'; return r.fulfill(s) })
   await page.route('**/hang/**', () => {})
-  await reach3D(page)
+  await reach(page, '2d')
   expect(await ground(page)).not.toBe('#123456')
 })
