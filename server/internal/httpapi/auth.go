@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/efiten/core-hunter/server/internal/auth"
+	"github.com/efiten/core-hunter/server/internal/mail"
 	"github.com/efiten/core-hunter/server/internal/store"
 )
 
@@ -382,6 +383,9 @@ func (h *AuthAPI) newResetMailToken(hash string, userID int64, email string, now
 	stored, err := h.Store.CreateMailToken(hash, userID, "reset", email,
 		now.Add(resetTokenLife).UTC().Format(time.RFC3339),
 		now.Add(resetTokenLife-resetMailEvery).UTC().Format(time.RFC3339))
+	if err != nil {
+		log.Printf("reset: token for user %d not stored: %v", userID, err)
+	}
 	return err == nil && stored
 }
 
@@ -402,12 +406,18 @@ func (h *AuthAPI) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	if u != nil && u.Email != "" && h.Mailer != nil {
 		raw, hash, err := newResetToken()
 		if err == nil && h.newResetMailToken(hash, u.ID, u.Email, time.Now()) {
+			details := ""
 			if err := h.Mailer.SendReset(u.Email, raw); err != nil {
-				// Nothing went out, so it must not count against the limit.
-				log.Printf("reset: mail for user %d not sent: %v", u.ID, err)
-				h.Store.DeleteToken(hash)
+				log.Printf("reset: mail for user %d: %v", u.ID, err)
+				details = "mail_failed"
+				if errors.Is(err, mail.ErrUnconfirmed) {
+					// It may arrive, so its link has to work and it counts.
+					details = "mail_unconfirmed"
+				} else {
+					h.Store.DeleteToken(hash)
+				}
 			}
-			h.Store.AddAudit(u.ID, "reset_request", u.Username, clientIP(r), "")
+			h.Store.AddAudit(u.ID, "reset_request", u.Username, clientIP(r), details)
 		}
 	}
 	w.WriteHeader(204) // always, to avoid user enumeration
