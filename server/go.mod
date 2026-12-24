@@ -2,7 +2,7 @@ module github.com/efiten/core-hunter/server
 
 go 1.25.0
 
-toolchain go1.26.1
+toolchain go1.26.12
 
 require (
 	github.com/eclipse/paho.mqtt.golang v1.5.1
