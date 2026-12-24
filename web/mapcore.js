@@ -298,7 +298,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     for (const cb of readyCbs) cb()
   }
   // afterStyle runs cb once the new style can take layers: 'styledata', not
-  // 'idle' (#626). Measured against the bundled 4.7.1 with a style whose
+  // 'idle' (#626). Measured against 4.7.1, held on 5.24.2, with a style whose
   // sources never answer: 'styledata' fires once at +23..31 ms with
   // isStyleLoaded() false, and addSource/addLayer there succeed — while
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both
@@ -350,7 +350,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   let reachOn = false
   const rays = createRayLayer('reach-3d', {
     toMerc: (lon, lat, alt) => maplibregl.MercatorCoordinate.fromLngLat([lon, lat], alt),
-    elevation: (lon, lat) => (typeof map.queryTerrainElevation === 'function' && map.getTerrain && map.getTerrain() ? (map.queryTerrainElevation([lon, lat]) || 0) : 0),
+    lngLat: (lon, lat) => new maplibregl.LngLat(lon, lat),
   })
   function applyReachVisibility() {
     if (map.getLayer('reach')) map.setLayoutProperty('reach', 'visibility', reachOn && !is3D ? 'visible' : 'none')

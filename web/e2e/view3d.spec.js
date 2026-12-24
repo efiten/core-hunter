@@ -163,3 +163,30 @@ test('a basemap style that fails to load reaches the console, a failed DEM tile 
   await expect.poll(async () => (await errorsFor('/styles/positron')).length).toBeGreaterThan(0)
   expect(await errorsFor('/elevation-tiles-prod/')).toEqual([])
 })
+
+// The ray layer hands MapLibre's matrix to its own shader, so an upgrade can
+// move or lose the rays without an error. Drawn on a map of its own: a ray on
+// the ground has to cover the spot where the map projects its middle.
+test('a ray of the custom layer lands where the map projects it', async ({ page }) => {
+  await page.goto('/')
+  const seen = await page.evaluate(async () => {
+    const { createRayLayer } = await import('/raylayer.js')
+    const box = document.createElement('div')
+    box.style.cssText = 'position:fixed;inset:0;width:600px;height:600px'
+    document.body.append(box)
+    const map = new window.maplibregl.Map({ container: box, center: [4, 51], zoom: 14, pitch: 60, bearing: 30, interactive: false, attributionControl: false, pixelRatio: 1,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
+      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] } })
+    await map.once('load')
+    const rays = createRayLayer('t', { toMerc: (lon, lat, alt) => window.maplibregl.MercatorCoordinate.fromLngLat([lon, lat], alt) })
+    rays.addTo(map)
+    rays.setData([{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[3.995, 50.998], [4.005, 51.004]] }, properties: { color: '#ff0000', op: 1, w: 8, alt: 0 } }])
+    await map.once('idle')
+    const cv = document.createElement('canvas'); cv.width = cv.height = 600
+    const ctx = cv.getContext('2d'); ctx.drawImage(map.getCanvas(), 0, 0)
+    const at = (x, y) => ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data[0]
+    const m = map.project([4, 51.001])
+    return { on: at(m.x, m.y), beside: at(m.x, m.y + 60) }
+  })
+  expect(seen).toEqual({ on: 255, beside: 0 })
+})

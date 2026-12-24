@@ -102,12 +102,31 @@ export function canDrawRays(gl) {
   return !!gl.getExtension('OES_element_index_uint')
 }
 
-// createRayLayer(id, { toMerc, elevation }) returns a MapLibre custom layer
+// meshZoom(map) is the zoom of the finest tile the mesh is drawn with, the one
+// MapLibre takes for a height; 0 without a mesh.
+function meshZoom({ terrain }) {
+  return terrain ? Math.max(0, ...terrain.tileManager.getRenderableTiles().map((t) => t.tileID.canonical.z)) : 0
+}
+
+// groundHeight(map, zoom, lngLat) is the elevation lookup of one fill: metres above
+// sea level with the exaggeration in it, as the mesh is drawn, and 0 without a
+// mesh. MapLibre's own queryTerrainElevation works out the tiles in view again
+// on every call, which two calls per ray cannot afford. The lookup under it
+// takes the zoom, which is the same for the whole fill: meshZoom's.
+function groundHeight({ terrain }, zoom, lngLat) {
+  if (!terrain) return () => 0
+  return (lon, lat) => terrain.getElevationForLngLatZoom(lngLat(lon, lat), zoom)
+}
+
+// createRayLayer(id, { toMerc, lngLat }) returns a MapLibre custom layer
 // object. addTo(map) mounts it; setData(features) rebuilds the buffers;
 // setVisible(v) is what the caller flips between 2D and 3D. The layer draws
-// nothing while hidden or empty, and is safe to add before any data.
-export function createRayLayer(id, { toMerc, elevation } = {}) {
+// nothing while hidden or empty, and is safe to add before any data. The
+// ground's height is in the buffers, so they are filled again on the first
+// draw after the mesh went on or off, changed its zoom or got a DEM tile.
+export function createRayLayer(id, { toMerc, lngLat } = {}) {
   let gl = null, program = null, vbo = null, ibo = null, count = 0, visible = true, pending = null
+  let features = [], stale = false, filledZoom = 0, listeners = []
   let map = null, warned = false
   const loc = {}
   function compile(type, src) {
@@ -116,9 +135,10 @@ export function createRayLayer(id, { toMerc, elevation } = {}) {
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('ray shader: ' + gl.getShaderInfoLog(sh))
     return sh
   }
-  function upload(features) {
-    if (!gl) { pending = features; return }
-    const b = rayBuffers(features, toMerc, { elevation })
+  function upload(next) {
+    if (!gl) { pending = next; return }
+    features = next; stale = false; filledZoom = meshZoom(map)
+    const b = rayBuffers(features, toMerc, { elevation: groundHeight(map, filledZoom, lngLat) })
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, b.vertices, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, b.indices, gl.STATIC_DRAW)
     count = b.indices.length
@@ -145,11 +165,17 @@ export function createRayLayer(id, { toMerc, elevation } = {}) {
       for (const a of ['a_pos', 'a_other', 'a_side', 'a_color', 'a_width']) loc[a] = gl.getAttribLocation(program, a)
       for (const u of ['u_matrix', 'u_viewport']) loc[u] = gl.getUniformLocation(program, u)
       vbo = gl.createBuffer(); ibo = gl.createBuffer()
+      stale = false
+      listeners = [
+        map.on('terrain', () => { stale = true }),
+        map.on('sourcedata', (e) => { const t = map.getTerrain(); if (t && e.sourceId === t.source && e.tile) stale = true }),
+      ]
       if (pending) { const p = pending; pending = null; upload(p) }
     },
-    onRemove() { if (gl) { gl.deleteBuffer(vbo); gl.deleteBuffer(ibo); gl.deleteProgram(program) } gl = null; map = null; count = 0 },
-    render(ctx, matrix) {
+    onRemove() { for (const l of listeners) l.unsubscribe(); listeners = []; if (gl) { gl.deleteBuffer(vbo); gl.deleteBuffer(ibo); gl.deleteProgram(program) } gl = null; map = null; count = 0; features = [] },
+    render(ctx, { defaultProjectionData }) {
       if (!visible || !count || !program) return
+      if (stale || meshZoom(map) !== filledZoom) upload(features)
       const g = ctx
       // The state this draw changes, read first and put back after: MapLibre
       // resets what its own layers need, not what the next custom layer finds.
@@ -157,7 +183,7 @@ export function createRayLayer(id, { toMerc, elevation } = {}) {
         blendFunc: [g.BLEND_SRC_RGB, g.BLEND_DST_RGB, g.BLEND_SRC_ALPHA, g.BLEND_DST_ALPHA].map((p) => g.getParameter(p)),
         depthFunc: g.getParameter(g.DEPTH_FUNC), depthMask: g.getParameter(g.DEPTH_WRITEMASK) }
       g.useProgram(program)
-      g.uniformMatrix4fv(loc.u_matrix, false, matrix)
+      g.uniformMatrix4fv(loc.u_matrix, false, defaultProjectionData.mainMatrix)
       g.uniform2f(loc.u_viewport, g.drawingBufferWidth, g.drawingBufferHeight)
       g.bindBuffer(g.ARRAY_BUFFER, vbo)
       const S = FLOATS_PER_VERTEX * 4

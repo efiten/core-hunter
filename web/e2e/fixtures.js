@@ -32,7 +32,7 @@ const BLOCKED = [
 // promise (not the body) is cached so concurrent tests share the one fetch,
 // and a failure is not cached — the next test retries rather than inheriting
 // a permanent empty Leaflet.
-const CDN = ['https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js', 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css']
+const CDN = ['https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js', 'https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css']
 const cdnCache = new Map()
 function cdnBody(url) {
   if (!cdnCache.has(url)) {

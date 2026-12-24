@@ -20,6 +20,14 @@ async function stub(page, role) {
 
 test('Repeaters heard downloads a 1200×1200 PNG of the view', async ({ page }) => {
   await stub(page, 'member')
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext
+    window.__glAttrs = []
+    HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+      if (type.startsWith('webgl')) window.__glAttrs.push(attrs)
+      return get.call(this, type, attrs)
+    }
+  })
   await page.goto('/?mode=points&lat=51.84&lon=5.86&z=12&from=2026-09-07T00:00&to=2026-09-08T00:00')
   await expect(async () => {
     if (await page.locator('#export-modal').isHidden()) await page.click('#export-btn')
@@ -31,6 +39,10 @@ test('Repeaters heard downloads a 1200×1200 PNG of the view', async ({ page }) 
   const png = readFileSync(await download.path())
   expect(png.subarray(1, 4).toString()).toBe('PNG')
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 1200])
+  // The export copies the map's canvas after the frame was shown, so its context
+  // has to keep the frame. MapLibre ignores the option in the wrong place, and
+  // the copy then comes out blank on some GPUs only.
+  expect(await page.evaluate(() => window.__glAttrs.some((a) => a && a.preserveDrawingBuffer))).toBe(true)
   await expect(page.locator('#ex-heard-status')).toHaveText(`Saved as ${download.suggestedFilename()}`)
 })
 

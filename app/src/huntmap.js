@@ -83,8 +83,8 @@ export const LAYER_ORDER = [
 // Ceiling for the two-finger tilt gesture (#333). MapLibre's own default
 // maxPitch is 60 — the same value the FAB eases to (PITCH_3D, maplayers.js) —
 // so without this the gesture bottomed out exactly where the FAB left off and
-// the camera could never look along the ground. 85 is MapLibre's hard maximum
-// (86+ throws "maxPitch must be less than or equal to 85"); 90 is not offered
+// the camera could never look along the ground. 85 is our own
+// choice since MapLibre 5, which takes more (4.x threw at 86); 90 is not offered
 // because a camera level with the horizon projects to infinity.
 // PITCH_3D deliberately stays 60: the FAB is the introduction to 3D, and the
 // gesture is what takes you the rest of the way. Those two compose because
@@ -182,27 +182,17 @@ export function createHuntMap(containerId) {
   const sent = lastSent()
   const put = (id, data) => { if (sent.isNew(id, data)) map.getSource(id).setData(data) }
   // The rays of the last draw, kept so a tick that builds the same ones hands
-  // over the same object (sameFeatures), and whether the mesh was on when the
-  // 3D buffers were last filled.
-  let lastRays = EMPTY, raysOnMesh = false
+  // over the same object (sameFeatures).
+  let lastRays = EMPTY
   // A reception's attribution by reach (#661, attribution.js): app.js works it
   // out every tick and puts it on the row as _attr, so the stars, the dots and
   // the node-position layer place a relay id exactly as the HUD names it.
   const attributionOf = (pt) => pt._attr || null
   const rays = createRayLayer('reach-3d', {
     toMerc: (lon, lat, alt) => maplibregl.MercatorCoordinate.fromLngLat([lon, lat], alt),
-    elevation: (lon, lat) => (typeof map.queryTerrainElevation === 'function' && map.getTerrain && map.getTerrain() ? (map.queryTerrainElevation([lon, lat]) || 0) : 0),
+    lngLat: (lon, lat) => new maplibregl.LngLat(lon, lat),
   })
-  // The 3D rays read the terrain height under both ends when their buffers
-  // are filled, and the mesh's tiles arrive after it is switched on. So with
-  // the mesh on they are filled on every draw, as before, and once more on the
-  // first draw after it went off; otherwise only when the rays changed.
-  function putRays3D(fc) {
-    const mesh = !!(map.getTerrain && map.getTerrain())
-    const changed = sent.isNew('reach-3d', fc)
-    if (changed || mesh || raysOnMesh) rays.setData(fc.features)
-    raysOnMesh = mesh
-  }
+  function putRays3D(fc) { if (sent.isNew('reach-3d', fc)) rays.setData(fc.features) }
   const coverageOn = () => nodeLayerMode === 'reach'
   function applyReachVisibility() {
     if (map.getLayer('reach')) map.setLayoutProperty('reach', 'visibility', coverageOn() && !mode3D ? 'visible' : 'none')
@@ -570,7 +560,7 @@ export function createHuntMap(containerId) {
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
-  // Sky (#397). setStyle DROPS the sky — measured against the bundled 4.7.1:
+  // Sky (#397). setStyle DROPS the sky — measured against 4.7.1:
   // getSky() returns null after a style swap — so this cannot be a one-off at
   // construction. It is re-applied from addOverlays, which is the one hook that
   // runs on every style load: initial, theme switch (applyBasemap) and the bare
@@ -821,7 +811,7 @@ export function createHuntMap(containerId) {
     nodePosSig = null
     // The same for every source put() writes and for the rays' buffers: a
     // style swap brought them back empty, so nothing counts as sent.
-    sent.clear(); raysOnMesh = false
+    sent.clear()
     draw()
   }
   // Initial style: 'load' fires once when the first style is ready. A theme
@@ -829,7 +819,7 @@ export function createHuntMap(containerId) {
   // so applyBasemap re-adds the overlays via afterStyle once the new style
   // finishes. addOverlays is idempotent (guards on existing source/layer).
   // afterStyle runs cb once the new style can take layers. That is 'styledata',
-  // not 'idle' (#626). Measured against the bundled 4.7.1 with a style whose
+  // not 'idle' (#626). Measured against 4.7.1, held on 5.24.2, with a style whose
   // sources never answer: 'styledata' fires once at +23..31 ms with
   // isStyleLoaded() false, and addSource/addLayer there succeed — while
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both

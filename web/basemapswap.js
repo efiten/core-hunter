@@ -1,6 +1,6 @@
 // The theme swap (#626). setStyle drops every overlay, so the signal layers
 // have to be mounted again on the new style. Which moment that is was measured
-// against the bundled MapLibre 4.7.1, in a browser, with a style whose sources
+// against MapLibre 4.7.1 (held on 5.24.2), in a browser, with a style whose sources
 // never answer — the case this issue is actually about:
 //
 //   - 'style.load' does not fire on setStyle at all.
