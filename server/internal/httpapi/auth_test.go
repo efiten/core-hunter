@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/efiten/core-hunter/server/internal/auth"
+	"github.com/efiten/core-hunter/server/internal/mail"
 	"github.com/efiten/core-hunter/server/internal/store"
 )
 
@@ -546,27 +548,27 @@ func TestResetMailIsLimitedForParallelRequests(t *testing.T) {
 
 type failingMailer struct {
 	fakeMailer
-	fail bool
+	err error
 }
 
 func (f *failingMailer) SendReset(to, token string) error {
-	if f.fail {
-		return errors.New("smtp down")
+	if err := f.fakeMailer.SendReset(to, token); err != nil {
+		return err
 	}
-	return f.fakeMailer.SendReset(to, token)
+	return f.err
 }
 
 func TestResetMailThatFailedCanBeAskedAgain(t *testing.T) {
 	h, st := newAuthAPI(t)
 	defer st.Close()
-	fm := &failingMailer{fail: true}
+	fm := &failingMailer{err: errors.New("smtp down")}
 	h.Mailer = fm
 	st.CreateUser("one", "v@example.org", "h", "hunter", "active")
 	ask := func() {
 		h.ResetRequest(httptest.NewRecorder(), postJSON("/api/auth/reset-request", `{"identifier":"one"}`))
 	}
 	ask()
-	fm.fail = false
+	fm.err, fm.lastToken = nil, ""
 	ask()
 	if fm.lastToken == "" {
 		t.Fatal("no mail on the retry")
@@ -799,5 +801,65 @@ func TestLinkCompanionIsRateLimited(t *testing.T) {
 	h.Login(w, postJSON("/api/auth/login", `{"username":"x","password":"y"}`))
 	if w.Code != 401 {
 		t.Errorf("login after that: got %d, want 401", w.Code)
+	}
+}
+
+// The relay may have taken the mail: its link has to keep working, and it counts.
+func TestResetMailThatMayHaveGoneOutCounts(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	fm := &failingMailer{err: fmt.Errorf("%w: connection lost", mail.ErrUnconfirmed)}
+	h.Mailer = fm
+	uid, _ := st.CreateUser("one", "v@example.org", "h", "hunter", "active")
+	h.ResetRequest(httptest.NewRecorder(), postJSON("/api/auth/reset-request", `{"identifier":"one"}`))
+	if h.newResetMailToken("again", uid, "v@example.org", time.Now()) {
+		t.Error("the mail does not count")
+	}
+	if ev, _ := st.ListAudit(1); len(ev) != 1 || ev[0].Details != "mail_unconfirmed" {
+		t.Errorf("audit: got %+v", ev)
+	}
+	w := httptest.NewRecorder()
+	h.Reset(w, postJSON("/api/auth/reset", `{"token":"`+fm.lastToken+`","new_password":"correcthorse"}`))
+	if w.Code != 204 {
+		t.Errorf("the link in the mail: got %d", w.Code)
+	}
+}
+
+func TestFailedResetMailShowsInTheAuditLog(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	h.Mailer = &failingMailer{err: errors.New("refused")}
+	st.CreateUser("one", "v@example.org", "h", "hunter", "active")
+	h.ResetRequest(httptest.NewRecorder(), postJSON("/api/auth/reset-request", `{"identifier":"one"}`))
+	if ev, _ := st.ListAudit(1); len(ev) != 1 || ev[0].Details != "mail_failed" {
+		t.Errorf("got %+v", ev)
+	}
+}
+
+// Only an account that can log in holds the place of the oldest one.
+func TestResetMailOfTheOldestSkipsDisabledAccounts(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	st.CreateUser("gone", "v@example.org", "h", "hunter", "disabled")
+	owner, _ := st.CreateUser("owner", "v@example.org", "h", "hunter", "active")
+	other, _ := st.CreateUser("other", "v@example.org", "h", "hunter", "active")
+	if !h.newResetMailToken("a", other, "v@example.org", time.Now()) || !h.newResetMailToken("b", owner, "v@example.org", time.Now()) {
+		t.Error("the owner's mail is held back by another account")
+	}
+}
+
+// Without an active account on the address there is no oldest one to let through.
+func TestResetMailIsLimitedWhenAllAccountsAreDisabled(t *testing.T) {
+	h, st := newAuthAPI(t)
+	defer st.Close()
+	sent := 0
+	for i := 0; i < 5; i++ {
+		uid, _ := st.CreateUser("u"+itoa(int64(i)), "v@example.org", "h", "hunter", "disabled")
+		if h.newResetMailToken("t"+itoa(int64(i)), uid, "v@example.org", time.Now()) {
+			sent++
+		}
+	}
+	if sent != 1 {
+		t.Errorf("%d mails, want 1", sent)
 	}
 }

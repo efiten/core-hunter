@@ -40,4 +40,8 @@ describe('shapeAudit', () => {
     ] })
     expect(rows[0].line).toBe('alice → role_change → bob→member (1.2.3.4)')
   })
+  it('shows the details, such as a reset mail that failed', () => {
+    const rows = shapeAudit({ events: [{ id: 9, at: '', actor: 'alice', action: 'reset_request', target: 'alice', ip: '1.2.3.4', details: 'mail_failed' }] })
+    expect(rows[0].line).toBe('alice → reset_request → alice (1.2.3.4) mail_failed')
+  })
 })

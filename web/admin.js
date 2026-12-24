@@ -23,7 +23,7 @@ export function shapeAudit(resp) {
   return (resp.events || []).map(e => ({
     id: e.id,
     at: e.at,
-    line: `${e.actor} → ${e.action} → ${e.target} (${e.ip})`,
+    line: `${e.actor} → ${e.action} → ${e.target} (${e.ip})${e.details ? ` ${e.details}` : ''}`,
   }))
 }
 
@@ -58,7 +58,7 @@ function addRowActions(cell, u) {
 }
 
 async function patchUser(id, body) {
-  const r = await api(`/api/admin/users/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => ({ ok: false }))
+  const r = await api(`/api/admin/users/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => ({ ok: false, status: 0 }))
   if (r.status === 409) { alert('Refused: would leave no active admin.'); return }
   if (r.status === 401 || r.status === 403) { alert('The account was not changed. Log in as admin again.'); return }
   if (!r.ok) alert(r.status >= 400 && r.status <= 500 ? 'The account was not changed. Try again.' : 'No answer from the server. Reload the page and check the list.')
