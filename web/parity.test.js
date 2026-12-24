@@ -1257,9 +1257,10 @@ describe('picker CSS parity (#407)', () => {
     }
   })
   // Deliberately per-surface, and not pinned: .tl-panel and .tl-scroll are the
-  // popover (fixed, placed from JS, 40vh cap); .tl-search, .tl-empty and
-  // .tl-clear are the sheet's; .tl-pinned-label's top margin is 12px under a
-  // sheet heading and 0 at the top of a popover.
+  // popover (fixed, placed from JS, 40vh cap); .tl-search and .tl-clear are the
+  // sheet's; .tl-empty is a line in a list on one and in a popover on the other;
+  // .tl-pinned-label's top margin is 12px under a sheet heading and 0 at the top
+  // of a popover.
 })
 
 // The token sets. Both files say they carry the same values; this is the

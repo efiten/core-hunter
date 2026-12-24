@@ -339,3 +339,52 @@ test('one control above the list selects every hunter, then clears them (#628)',
   await expect(page.locator('#hp-list .tl-row[aria-pressed="true"]')).toHaveCount(0)
   await expect(page).not.toHaveURL(/[?&]hunter=/)
 })
+
+// Below member the list is who was out in the last 24 h, so it can be empty.
+test('an empty roster says so', async ({ page }) => {
+  await page.route('**/api/hunters*', (r) => r.fulfill({ json: { hunters: [] } }))
+  await page.route('**/api/points*', (r) => r.fulfill({ json: { points: [] } }))
+  await page.route('**/api/auth/me', (r) => r.fulfill({ json: { role: 'guest' } }))
+  await page.goto('/?mode=hex')
+  await openPicker(page, '#hp-toggle', '#hunter-picker')
+  await expect(page.locator('#hp-empty')).toHaveText('Nobody was out in the last 24 hours.')
+  await expect(page.locator('#hp-top')).toBeHidden()
+})
+
+// The server ignores a pubkey the caller does not own, so it is not served in full.
+test('a guest who opens a link with a pubkey still reads that the ticker is cut', async ({ page }) => {
+  await page.route('**/api/hunters*', (r) => r.fulfill({ json: { hunters: [{ hunter_pubkey: 'h1', hunter_name: 'Hunter 1', count: 1 }] } }))
+  await page.route('**/api/points*', (r) => r.fulfill({ json: { points: [] } }))
+  await page.route('**/api/auth/me', (r) => r.fulfill({ json: { role: 'guest' } }))
+  await page.goto('/?mode=hex&hunter=' + 'ab'.repeat(32))
+  await expect(page.locator('#hp-toggle')).toHaveText('Hunters (1) ▾')
+  await expect(page.locator('#tr-label')).toHaveText('Last 30 days (ticker: 24 h)')
+  await openPicker(page, '#hp-toggle', '#hunter-picker')
+  await expect(page.locator('#hp-empty')).toBeHidden()
+})
+
+test('a hunter who opens their own companion reads no note: it is served in full', async ({ page }) => {
+  const own = 'ab'.repeat(32)
+  await page.route('**/api/hunters*', (r) => r.fulfill({ json: { hunters: [{ hunter_pubkey: own, hunter_name: 'Me', count: 1 }, { hunter_pubkey: 'h2', hunter_name: 'Hunter 2', count: 1 }] } }))
+  await page.route('**/api/points*', (r) => r.fulfill({ json: { points: [] } }))
+  await page.route('**/api/auth/me', (r) => r.fulfill({ json: { role: 'hunter' } }))
+  await page.goto('/?mode=hex&hunter=' + own)
+  await expect(page.locator('#tr-label')).toHaveText('Last 30 days')
+})
+
+test('the note goes when the owner of the picked companion logs in', async ({ page }) => {
+  const own = 'ab'.repeat(32)
+  let role = 'guest'
+  await page.route('**/api/hunters*', (r) => r.fulfill({ json: { hunters: [{ hunter_pubkey: role === 'guest' ? 'h1' : own, hunter_name: 'Me', count: 1 }] } }))
+  await page.route('**/api/points*', (r) => r.fulfill({ json: { points: [] } }))
+  await page.route('**/api/auth/me', (r) => r.fulfill({ json: role === 'guest' ? { role } : { role, username: 'alice' } }))
+  await page.route('**/api/auth/login', (r) => { role = 'hunter'; return r.fulfill({ json: { ok: true } }) })
+  await page.goto('/?mode=hex&hunter=' + own)
+  await expect(page.locator('#tr-label')).toHaveText('Last 30 days (ticker: 24 h)')
+  await page.click('#auth-btn')
+  await page.fill('#login-user', 'alice')
+  await page.fill('#login-pass', 'correcthorse')
+  await page.click('#login-submit')
+  // Sooner than the 10 s refresh of a live range, which corrects the label too.
+  await expect(page.locator('#tr-label')).toHaveText('Last 30 days', { timeout: 3000 })
+})

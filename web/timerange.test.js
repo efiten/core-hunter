@@ -199,29 +199,30 @@ describe('exceedsGuestWindow — would the server clamp this range? (#300)', () 
   const NOW = Date.parse('2026-07-22T15:00:00Z')
 
   it('is false for ranges inside the 24h the server allows', () => {
-    expect(exceedsGuestWindow('now-1h', 'now', NOW)).toBe(false)
-    expect(exceedsGuestWindow('now-24h', 'now', NOW)).toBe(false)
+    expect(exceedsGuestWindow('now-1h', NOW)).toBe(false)
+    expect(exceedsGuestWindow('now-24h', NOW)).toBe(false)
   })
   it('is true for the quick ranges hidden from a degraded role', () => {
-    expect(exceedsGuestWindow('now-2d', 'now', NOW)).toBe(true)
-    expect(exceedsGuestWindow('now-7d', 'now', NOW)).toBe(true)
-    expect(exceedsGuestWindow('now-30d', 'now', NOW)).toBe(true)
+    expect(exceedsGuestWindow('now-2d', NOW)).toBe(true)
+    expect(exceedsGuestWindow('now-7d', NOW)).toBe(true)
+    expect(exceedsGuestWindow('now-30d', NOW)).toBe(true)
   })
   it('treats an open-ended start as unbounded, not as zero', () => {
     // No `from` means "everything", which is the most clamped case of all.
-    expect(exceedsGuestWindow('', 'now', NOW)).toBe(true)
+    expect(exceedsGuestWindow('', NOW)).toBe(true)
   })
-  it('measures the span, not the distance from now', () => {
-    // A historical one-hour window is inside the cap even though it is old;
-    // the server clamps by window start, so the label should not cry wolf.
-    expect(exceedsGuestWindow('2026-07-01T10:00', '2026-07-01T11:00', NOW)).toBe(false)
-    expect(exceedsGuestWindow('2026-07-01T10:00', '2026-07-05T10:00', NOW)).toBe(true)
+  it('measures how far back the range starts', () => {
+    // The server moves the start up to 24 h ago: a short range from before
+    // that comes back empty, and one from yesterday partly.
+    expect(exceedsGuestWindow('2026-07-01T10:00', NOW)).toBe(true)
+    expect(exceedsGuestWindow('2026-07-21T14:00:00Z', NOW)).toBe(true)
+    expect(exceedsGuestWindow('2026-07-22T10:00:00Z', NOW)).toBe(false)
   })
   it('flags an unparseable start, because that is unbounded in practice', () => {
     // Junk resolves to no `from`, qs() drops the param, and the server then
     // clamps a degraded role to 24h — so the range really is capped and the
     // label should say so. Same path as an empty start, deliberately.
-    expect(exceedsGuestWindow('nonsense', 'now', NOW)).toBe(true)
+    expect(exceedsGuestWindow('nonsense', NOW)).toBe(true)
   })
 })
 
@@ -316,8 +317,14 @@ describe('rangeLabelFor — the clamp note names what it applies to (#492, #493)
   it('names the whole view when one other hunter is picked', () => {
     expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true, hunters: ['h3'] })).toBe('Last 30 days (this hunter: 24 h)')
   })
-  it('keeps the ticker note for the own companion, which is a pubkey', () => {
-    expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true, hunters: ['ab12'] })).toBe('Last 30 days (ticker: 24 h)')
+  it('says nothing for the own companion, a pubkey, which is served in full', () => {
+    expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true, hunters: ['ab12'], roster: ['h1', 'ab12'] })).toBe('Last 30 days')
+  })
+  it('keeps the ticker note for a pubkey from someone else, which the server ignores', () => {
+    expect(rangeLabelFor('now-30d', 'now', NOW, { degraded: true, hunters: ['ab12'], roster: ['h1'] })).toBe('Last 30 days (ticker: 24 h)')
+  })
+  it('names the view for a short range from days ago', () => {
+    expect(rangeLabelFor('2026-07-18T10:00', '2026-07-18T16:00', NOW, { degraded: true, hunters: ['h3'] })).toMatch(/ \(this hunter: 24 h\)$/)
   })
   it('says nothing for a range inside the window', () => {
     expect(rangeLabelFor('now-6h', 'now', NOW, { degraded: true })).toBe('Last 6 hours')
