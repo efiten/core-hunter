@@ -281,3 +281,68 @@ test('switching the view while a new theme is still loading does not lose the la
   await expectWhole(page)
   expect(errors).toEqual([])
 })
+
+// The document of the basemap: the fixtures answer every style with the same
+// one, so these tests give each its own ground.
+const styleOf = (color) => ({ json: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': color } }] } })
+// The fallback after 1 s instead of 12.
+const shortRetry = (page) => page.route('**/basemapswap.js*', async (r) => {
+  const res = await r.fetch()
+  await r.fulfill({ response: res, body: (await res.text()).replace('STYLE_RETRY_MS = 12000', 'STYLE_RETRY_MS = 1000') })
+})
+const ground = (page) => page.evaluate(() => window.__paint('bg', 'background-color'))
+
+test('a WebGL context restored in the background keeps its basemap, however long that takes', async ({ page }) => {
+  await shortRetry(page)
+  await page.route('**/styles/dark', (r) => r.fulfill(styleOf('#123456')))
+  await reach3D(page)
+  expect(await ground(page)).toBe('#123456')
+  await loseContext(page)
+  // A page in the background gets no frames, while its timers run.
+  await page.evaluate(() => {
+    const raf = window.requestAnimationFrame, held = []
+    window.requestAnimationFrame = (cb) => held.push(cb)
+    window.__show = () => { window.requestAnimationFrame = raf; held.forEach((cb) => raf(cb)) }
+  })
+  await restoreContext(page)
+  await page.waitForTimeout(3000) // the retry and the bare fallback would both have run
+  await page.evaluate(() => window.__show())
+  await expectWhole(page)
+  expect(await ground(page)).toBe('#123456')
+})
+
+test('a theme that arrives while the WebGL context is lost is the one that stands after it', async ({ page }) => {
+  let answer
+  const asked = new Promise((done) => { answer = done })
+  await page.route('**/styles/positron', (r) => new Promise((done) => answer(async () => { await r.fulfill(styleOf('#fedcba')); done() })))
+  await reach3D(page)
+  await openSettings(page, 'settings')
+  await page.click('#theme-toggle')
+  await page.click('#ss-close')
+  const reply = await asked
+  await loseContext(page)
+  await page.unroute('**/styles/positron')
+  await page.route('**/styles/positron', (r) => r.fulfill(styleOf('#fedcba')))
+  await reply()
+  await page.waitForTimeout(500)
+  await restoreContext(page)
+  await expect.poll(() => ground(page), { timeout: 8000 }).toBe('#fedcba')
+  await expectWhole(page)
+})
+
+test('a map on the bare fallback asks for its basemap again after a lost WebGL context', async ({ page }) => {
+  await shortRetry(page)
+  await page.route('**/styles/positron', (r) => r.abort())
+  await reach3D(page)
+  await openSettings(page, 'settings')
+  await page.click('#theme-toggle')
+  await page.click('#ss-close')
+  await page.waitForTimeout(3000)
+  await expectWhole(page)
+  await page.unroute('**/styles/positron')
+  await page.route('**/styles/positron', (r) => r.fulfill(styleOf('#fedcba')))
+  await loseContext(page)
+  await restoreContext(page)
+  await expect.poll(() => ground(page), { timeout: 8000 }).toBe('#fedcba')
+  await expectWhole(page)
+})

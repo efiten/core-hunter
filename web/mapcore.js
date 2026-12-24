@@ -100,7 +100,8 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   // leaves the map flat (terrain.js).
   map.on('error', reportMapError)
   let overlaysReady = false, styleTimer = null, styleAttempt = 0
-  let mounted = null   // the theme the overlays were last mounted on
+  // mounted: the theme the overlays were last mounted on, null for the bare style.
+  let mounted = null, bare = false, contextLost = false
   const readyCbs = []
   // Pending data, applied once the layers exist: a caller that draws before
   // the style has loaded (the first refresh lands before 'load') must not
@@ -121,6 +122,7 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
       if (nextStyleAttempt(styleAttempt++) === 'retry') {
         map.setStyle(STYLES[currentTheme] || STYLES.dark); afterStyle(addOverlays); armStyleFallback(); return
       }
+      bare = true; stopWaiting()
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
@@ -179,7 +181,8 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   }
 
   function addOverlays() {
-    clearTimeout(styleTimer); overlaysReady = true; mounted = currentTheme
+    if (contextLost) return   // a style that arrives meanwhile goes away again
+    clearTimeout(styleTimer); overlaysReady = true; mounted = bare ? null : currentTheme
     applySky()
     // The style light shades every extrusion face; at MapLibre's default it
     // darkened a bar against its own cell (#412). Re-applied on every style
@@ -310,7 +313,8 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
   // isStyleLoaded() never goes true and 'idle' never fires at all, because both
   // wait on the sources rather than on the style. onNewStyle
   // (basemapswap.js) skips the 'styledata' of the old style.
-  function afterStyle(cb) { onNewStyle(map, cb) }
+  let stopWaiting = () => {}
+  function afterStyle(cb) { stopWaiting(); stopWaiting = onNewStyle(map, cb) }
 
   // setView(m, v): the layer mode and the 3D flag together, applied once
   // (the app's #336). Only a change that crosses the 2D/3D line moves the
@@ -540,23 +544,22 @@ export function createWebMap(containerId, { center, zoom, theme = 'dark', mode =
     }
   }
 
-  let contextLost = false
   onContextLoss(map, {
     lost() { contextLost = true; overlaysReady = false; demReady = false; clearTimeout(styleTimer) },
-    // The style MapLibre put back needs no network, so it stays, unless the
-    // theme moved on or there was none yet.
+    // The style document MapLibre put back came from memory, so it stays, unless
+    // the theme moved on, or it is the bare one or none. No fallback timer: in
+    // the background no frame loads it, and the timer would run out on it.
     restored() {
       contextLost = false
       if (!map.style || mounted !== currentTheme) { setTheme(currentTheme, { diff: false }); return }
-      styleAttempt = 0
       afterStyle(addOverlays)
-      armStyleFallback()
     },
   })
   function setTheme(next, { diff = true } = {}) {
     currentTheme = next
     if (contextLost) return   // restored() swaps it in
     overlaysReady = false
+    bare = false
     // This swap gets its own retry before the bare fallback (#626).
     styleAttempt = 0
     map.setStyle(STYLES[next] || STYLES.dark, { diff })

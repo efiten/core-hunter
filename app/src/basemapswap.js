@@ -44,6 +44,7 @@ export function nextStyleAttempt(attempt) {
 // fetches the new one, and a paint change on the old one, by a drag that loads
 // terrain for instance, fires 'styledata' too. Layers added then go away with
 // the old style. So it waits until the map holds another style document.
+// Returns what stops the wait, for a caller that asks for the next style first.
 export function onNewStyle(map, cb) {
   const doc = () => (map.style && map.style.stylesheet) || null
   const old = doc()
@@ -53,6 +54,7 @@ export function onNewStyle(map, cb) {
     cb()
   }
   map.on('styledata', check)
+  return () => map.off('styledata', check)
 }
 
 // A phone can take the WebGL context away, mostly in the background. MapLibre 5

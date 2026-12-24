@@ -544,7 +544,8 @@ export function createHuntMap(containerId) {
   // timer (armStyleFallback) uses it so a stuck basemap style can't leave the
   // map blank — the overlays must not be gated on a third-party basemap.
   let overlaysReady = false, styleTimer = null, styleAttempt = 0
-  let mounted = null   // the style the overlays were last mounted on
+  // mounted: the style the overlays were last mounted on, null for the bare one.
+  let mounted = null, bare = false, contextLost = false
   function armStyleFallback() {
     clearTimeout(styleTimer)
     styleTimer = setTimeout(() => {
@@ -558,6 +559,7 @@ export function createHuntMap(containerId) {
       if (nextStyleAttempt(styleAttempt++) === 'retry') {
         map.setStyle(styleFor()); afterStyle(addOverlays); armStyleFallback(); return
       }
+      bare = true; stopWaiting()
       map.setStyle(bareStyle(cssVar('--ch-bg'))); mountBare()
     }, STYLE_RETRY_MS)
   }
@@ -636,7 +638,8 @@ export function createHuntMap(containerId) {
   const visibleLayers = () => withNoise(layerVisibility({ mode, mode3D }), noiseSamples !== null)
 
   function addOverlays() {
-    clearTimeout(styleTimer); overlaysReady = true; mounted = styleFor()
+    if (contextLost) return   // a style that arrives meanwhile goes away again
+    clearTimeout(styleTimer); overlaysReady = true; mounted = bare ? null : styleFor()
     applySky()
     // The style light shades every extrusion face; at MapLibre's default it
     // darkened a bar against its own cell (#412). Re-applied here like the
@@ -813,6 +816,8 @@ export function createHuntMap(containerId) {
     // The same for every source put() writes and for the rays' buffers: a
     // style swap brought them back empty, so nothing counts as sent.
     sent.clear()
+    // A ring that was running at the loss has nothing left to end it.
+    for (const id of ['pulse', 'pulse-3d']) map.getSource(id).setData(EMPTY)
     // Layers that were already there keep the visibility of before a lost context.
     applyLayerVisibility()
     applyNodeLayerVisibility()
@@ -832,7 +837,8 @@ export function createHuntMap(containerId) {
   // left the map on a flat background for twelve seconds on a slow link.
   //
   // onNewStyle (basemapswap.js) skips the 'styledata' of the old style.
-  function afterStyle(cb) { onNewStyle(map, cb) }
+  let stopWaiting = () => {}
+  function afterStyle(cb) { stopWaiting(); stopWaiting = onNewStyle(map, cb) }
   // mountBare adds the overlays onto the inline bare fallback style. An inline
   // style applies SYNCHRONOUSLY and emits no styledata/idle/style.load event
   // (and the map never reaches 'idle' when it got here stuck mid-load), so poll
@@ -1450,20 +1456,20 @@ export function createHuntMap(containerId) {
     applyLayerVisibility()
     draw()
   }
-  let contextLost = false
   onContextLoss(map, {
     lost() { contextLost = true; overlaysReady = false; demReady = false; clearTimeout(styleTimer) },
-    // The style MapLibre put back needs no network, so it stays, unless the
-    // theme moved on or there was none yet.
+    // The style document MapLibre put back came from memory, so it stays, unless
+    // the theme moved on, or it is the bare one or none. No fallback timer: in
+    // the background no frame loads it, and the timer would run out on it.
     restored() {
       contextLost = false
       if (!map.style || mounted !== styleFor()) { applyBasemap({ diff: false }); return }
-      styleAttempt = 0; afterStyle(addOverlays); armStyleFallback()
+      afterStyle(addOverlays)
     },
   })
   function applyBasemap({ diff = true } = {}) {
     if (contextLost) return   // restored() swaps it in
-    overlaysReady = false; styleAttempt = 0; map.setStyle(styleFor(), { diff }); afterStyle(addOverlays); armStyleFallback()
+    overlaysReady = false; bare = false; styleAttempt = 0; map.setStyle(styleFor(), { diff }); afterStyle(addOverlays); armStyleFallback()
   }
   // Pan to a reception, no popup: the ticker row that triggers this (#309) sits
   // over the map on a phone, and a popup on top of it would cover the very list

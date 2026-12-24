@@ -63,6 +63,13 @@ describe('onNewStyle: the overlays wait for the style that was asked for', () =>
     map.styledata(); map.styledata()
     expect(runs).toBe(1)
   })
+  it('stops waiting when told to', () => {
+    const map = fakeMap(null); let runs = 0
+    onNewStyle(map, () => runs++)()
+    map.style = { stylesheet: {} }
+    map.styledata()
+    expect(runs).toBe(0)
+  })
   it('takes the first style of a map that has none, and waits while it is loading', () => {
     const map = fakeMap(null); let runs = 0
     onNewStyle(map, () => runs++)
