@@ -283,7 +283,8 @@ func (s *Store) TokenUsable(tokenHash, now string) (bool, error) {
 }
 
 // ResetPassword uses up a mailed token: it sets the password, ends the user's
-// sessions and activates a pending account that was invited. All of it or
+// sessions and other links, and activates a pending account that was invited.
+// The invite of an account that stays pending is kept. All of it or
 // nothing, so that a link whose reset failed still works. It returns the user,
 // or 0 when the token is not usable.
 func (s *Store) ResetPassword(tokenHash, now, passwordHash string) (int64, error) {
@@ -308,6 +309,11 @@ func (s *Store) ResetPassword(tokenHash, now, passwordHash string) (int64, error
 		return 0, err
 	}
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+		return 0, err
+	}
+	// used, not deleted: CreateMailToken counts them for its limit
+	if _, err := tx.Exec(`UPDATE tokens SET used_at=? WHERE user_id=? AND used_at IS NULL
+		AND (purpose='reset' OR (SELECT status FROM users WHERE id=?)<>'pending')`, now, id, id); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()

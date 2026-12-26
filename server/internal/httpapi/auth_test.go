@@ -866,8 +866,8 @@ func TestResetMailIsLimitedWhenAllAccountsAreDisabled(t *testing.T) {
 }
 
 // The password check takes long enough for a reset to finish inside it. The
-// session of that login must not outlive the reset. Were the login to start
-// after the reset instead, it is refused too, so this cannot fail by timing.
+// session of that login must not outlive the reset. Normally the login is then
+// refused; if it was stored before the reset, the reset must have ended it.
 func TestLoginDuringAResetGivesNoSession(t *testing.T) {
 	h, st := newAuthAPI(t)
 	oldHash, err := auth.HashPassword("old password 1")
@@ -892,10 +892,31 @@ func TestLoginDuringAResetGivesNoSession(t *testing.T) {
 		t.Fatalf("reset: %d, %v", id, err)
 	}
 	<-done
-	if w.Code != 401 || len(w.Result().Cookies()) != 0 {
-		t.Fatalf("got %d with %d cookies, want 401 and none", w.Code, len(w.Result().Cookies()))
+	cookies := w.Result().Cookies()
+	switch w.Code {
+	case 401:
+		if n := auditCount(st, "login_fail"); len(cookies) != 0 || n != 1 {
+			t.Fatalf("refused with %d cookies and %d login_fail rows, want 0 and 1", len(cookies), n)
+		}
+	case 200:
+		r := httptest.NewRequest("GET", "/api/auth/me", nil)
+		r.AddCookie(cookies[0])
+		if a, _ := ResolveAuth(st, r, time.Now()); a.Role != "guest" {
+			t.Fatal("the session of a login with the old password outlives the reset")
+		}
+	default:
+		t.Fatalf("got %d", w.Code)
 	}
-	if n := auditCount(st, "login_fail"); n != 1 {
-		t.Fatalf("login_fail rows: %d, want 1", n)
+}
+
+func TestNoSessionForAPasswordThatChanged(t *testing.T) {
+	h, st := newAuthAPI(t)
+	uid, _ := st.CreateUser("serge", "", "new hash", "hunter", "active")
+	w := httptest.NewRecorder()
+	if err := h.startSession(w, uid, "old hash", true, ""); err != store.ErrPasswordChanged {
+		t.Fatalf("got %v, want ErrPasswordChanged", err)
+	}
+	if len(w.Result().Cookies()) != 0 {
+		t.Fatal("a refused session must set no cookie")
 	}
 }

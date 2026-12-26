@@ -298,3 +298,38 @@ func TestLinkCompanionAtTheMaximum(t *testing.T) {
 		t.Errorf("one more: %v", err)
 	}
 }
+
+// Every link mailed before a reset ends with it. Only the invite of an account
+// that is still pending stays: it is what activates the account.
+func TestResetPasswordEndsTheOtherLinks(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	const now, exp = "2026-07-10T00:00:00Z", "2026-08-01T00:00:00Z"
+	for _, c := range []struct {
+		status, use, other string
+		usable             bool
+	}{
+		{"active", "reset", "reset", false},
+		{"active", "reset", "set_password", false},
+		{"pending", "reset", "reset", false},
+		{"pending", "reset", "set_password", true},
+		{"pending", "set_password", "reset", false},
+		{"pending", "set_password", "set_password", false},
+	} {
+		name := c.status + " " + c.use + " " + c.other
+		uid, _ := st.CreateUser(name, "", "old", "hunter", c.status)
+		bob, _ := st.CreateUser("bob "+name, "", "old", "hunter", c.status)
+		st.CreateToken(name, uid, c.use, exp)
+		st.CreateToken("other "+name, uid, c.other, exp)
+		st.CreateToken("bob "+name, bob, c.other, exp)
+		if id, err := st.ResetPassword(name, now, "new"); err != nil || id != uid {
+			t.Fatalf("%s: %d, %v", name, id, err)
+		}
+		if ok, _ := st.TokenUsable("other "+name, now); ok != c.usable {
+			t.Errorf("%s: other link usable %v, want %v", name, ok, c.usable)
+		}
+		if ok, _ := st.TokenUsable("bob "+name, now); !ok {
+			t.Errorf("%s: someone else's link must stay", name)
+		}
+	}
+}
