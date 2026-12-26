@@ -109,7 +109,13 @@ func TestSessions(t *testing.T) {
 	st, _ := Open(":memory:")
 	defer st.Close()
 	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
-	st.CreateSession("th1", uid, true, "2026-08-01T00:00:00Z", "1.2.3.4")
+	if err := st.CreateSession("th0", uid, "another hash", true, "2026-08-01T00:00:00Z", ""); err != ErrPasswordChanged {
+		t.Fatalf("got %v, want ErrPasswordChanged", err)
+	}
+	if got, _ := st.SessionByTokenHash("th0"); got != nil {
+		t.Fatal("a refused session must not be stored")
+	}
+	st.CreateSession("th1", uid, "h", true, "2026-08-01T00:00:00Z", "1.2.3.4")
 	sess, _ := st.SessionByTokenHash("th1")
 	if sess == nil || sess.UserID != uid || !sess.Remember {
 		t.Fatalf("session lookup: %+v", sess)

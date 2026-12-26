@@ -198,7 +198,7 @@ func writeMe(w http.ResponseWriter, a Auth) {
 
 func (h *AuthAPI) Me(w http.ResponseWriter, r *http.Request) { writeMe(w, AuthOf(r)) }
 
-func (h *AuthAPI) startSession(w http.ResponseWriter, userID int64, remember bool, ip string) error {
+func (h *AuthAPI) startSession(w http.ResponseWriter, userID int64, passwordHash string, remember bool, ip string) error {
 	tok, err := auth.NewSessionToken()
 	if err != nil {
 		return err
@@ -207,7 +207,7 @@ func (h *AuthAPI) startSession(w http.ResponseWriter, userID int64, remember boo
 	if !remember {
 		exp = time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	}
-	if err := h.Store.CreateSession(auth.HashToken(tok), userID, remember, exp, ip); err != nil {
+	if err := h.Store.CreateSession(auth.HashToken(tok), userID, passwordHash, remember, exp, ip); err != nil {
 		return err
 	}
 	http.SetCookie(w, sessionCookie(tok, remember, h.CookieSecure))
@@ -278,7 +278,7 @@ func (h *AuthAPI) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Store.LinkCompanion(uid, pk)
-	if err := h.startSession(w, uid, true, clientIP(r)); err != nil {
+	if err := h.startSession(w, uid, hash, true, clientIP(r)); err != nil {
 		writeErr(w, 500, "session_error")
 		return
 	}
@@ -312,7 +312,13 @@ func (h *AuthAPI) Login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "disabled")
 		return
 	}
-	if err := h.startSession(w, u.ID, in.Remember, ip); err != nil {
+	err := h.startSession(w, u.ID, u.PasswordHash, in.Remember, ip)
+	if errors.Is(err, store.ErrPasswordChanged) {
+		h.Store.AddAudit(0, "login_fail", in.Username, ip, "password_changed")
+		writeErr(w, 401, "bad_credentials")
+		return
+	}
+	if err != nil {
 		writeErr(w, 500, "session_error")
 		return
 	}

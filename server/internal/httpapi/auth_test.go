@@ -48,7 +48,7 @@ func TestResolveAuth(t *testing.T) {
 	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
 	st.LinkCompanion(uid, "aa11")
 	tok, _ := auth.NewSessionToken()
-	st.CreateSession(auth.HashToken(tok), uid, false, "2099-01-01T00:00:00Z", "1.2.3.4")
+	st.CreateSession(auth.HashToken(tok), uid, "h", false, "2099-01-01T00:00:00Z", "1.2.3.4")
 
 	r := httptest.NewRequest("GET", "/api/auth/me", nil)
 	r.AddCookie(&http.Cookie{Name: CookieName, Value: tok})
@@ -388,7 +388,8 @@ func TestOversizedBodyIsRefused(t *testing.T) {
 
 func sessionFor(st *store.Store, uid int64) *http.Request {
 	tok, _ := auth.NewSessionToken()
-	st.CreateSession(auth.HashToken(tok), uid, true, "2099-01-01T00:00:00Z", "")
+	u, _ := st.UserByID(uid)
+	st.CreateSession(auth.HashToken(tok), uid, u.PasswordHash, true, "2099-01-01T00:00:00Z", "")
 	r := httptest.NewRequest("GET", "/api/auth/me", nil)
 	r.AddCookie(&http.Cookie{Name: CookieName, Value: tok})
 	return r
@@ -632,7 +633,7 @@ func TestDisableRemovesTheSessions(t *testing.T) {
 	_, st := newAuthAPI(t)
 	defer st.Close()
 	uid, _ := st.CreateUser("alice", "", "h", "member", "active")
-	st.CreateSession("s1", uid, true, "2099-01-01T00:00:00Z", "")
+	st.CreateSession("s1", uid, "h", true, "2099-01-01T00:00:00Z", "")
 	if code := patchStatus(st, uid, "disabled"); code != 204 {
 		t.Fatalf("got %d", code)
 	}
@@ -861,5 +862,40 @@ func TestResetMailIsLimitedWhenAllAccountsAreDisabled(t *testing.T) {
 	}
 	if sent != 1 {
 		t.Errorf("%d mails, want 1", sent)
+	}
+}
+
+// The password check takes long enough for a reset to finish inside it. The
+// session of that login must not outlive the reset. Were the login to start
+// after the reset instead, it is refused too, so this cannot fail by timing.
+func TestLoginDuringAResetGivesNoSession(t *testing.T) {
+	h, st := newAuthAPI(t)
+	oldHash, err := auth.HashPassword("old password 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := st.CreateUser("serge", "", oldHash, "hunter", "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateToken("tok", uid, "reset", time.Now().Add(time.Hour).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.Login(w, postJSON("/api/auth/login", `{"username":"serge","password":"old password 1"}`))
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if id, err := st.ResetPassword("tok", time.Now().UTC().Format(time.RFC3339), "new hash"); err != nil || id != uid {
+		t.Fatalf("reset: %d, %v", id, err)
+	}
+	<-done
+	if w.Code != 401 || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("got %d with %d cookies, want 401 and none", w.Code, len(w.Result().Cookies()))
+	}
+	if n := auditCount(st, "login_fail"); n != 1 {
+		t.Fatalf("login_fail rows: %d, want 1", n)
 	}
 }

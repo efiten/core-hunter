@@ -189,11 +189,24 @@ type Session struct {
 	IP        string
 }
 
-func (s *Store) CreateSession(tokenHash string, userID int64, remember bool, expiresAt, ip string) error {
-	_, err := s.db.Exec(
-		`INSERT INTO sessions(token_hash,user_id,remember,expires_at,created_at,ip) VALUES(?,?,?,?,?,?)`,
-		tokenHash, userID, remember, expiresAt, nowRFC3339(), ip)
-	return err
+// ErrPasswordChanged: the password was replaced after the caller checked it.
+var ErrPasswordChanged = errors.New("password changed since it was checked")
+
+// CreateSession takes the password hash the caller checked. ResetPassword ends
+// the sessions that exist, so one that a slower login adds after it must not
+// be stored. One statement, so no reset fits in between.
+func (s *Store) CreateSession(tokenHash string, userID int64, passwordHash string, remember bool, expiresAt, ip string) error {
+	res, err := s.db.Exec(
+		`INSERT INTO sessions(token_hash,user_id,remember,expires_at,created_at,ip)
+		 SELECT ?,id,?,?,?,? FROM users WHERE id=? AND password_hash=?`,
+		tokenHash, remember, expiresAt, nowRFC3339(), ip, userID, passwordHash)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return ErrPasswordChanged
 }
 func (s *Store) SessionByTokenHash(tokenHash string) (*Session, error) {
 	var se Session
