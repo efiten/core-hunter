@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.3](https://github.com/efiten/core-hunter/compare/server-v1.12.2...server-v1.12.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **server:** end earlier logins and links with a password reset ([#830](https://github.com/efiten/core-hunter/issues/830)) ([15256d6](https://github.com/efiten/core-hunter/commit/15256d688c2dc376d363f2c1d133618bee116c41))
+* **server:** let the config set the MQTT client id ([#827](https://github.com/efiten/core-hunter/issues/827)) ([cf96fc0](https://github.com/efiten/core-hunter/commit/cf96fc0d6a9e1a7d0711ba25f317c153f4c21fda))
+
 ## [1.12.2](https://github.com/efiten/core-hunter/compare/server-v1.12.1...server-v1.12.2) (2026-12-24)
 
 
