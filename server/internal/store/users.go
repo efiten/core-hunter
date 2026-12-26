@@ -284,7 +284,8 @@ func (s *Store) TokenUsable(tokenHash, now string) (bool, error) {
 
 // ResetPassword uses up a mailed token: it sets the password, ends the user's
 // sessions and other links, and activates a pending account that was invited.
-// The invite of an account that stays pending is kept. All of it or
+// The invite of an account that stays pending is kept, also when an admin
+// activates that account later. All of it or
 // nothing, so that a link whose reset failed still works. It returns the user,
 // or 0 when the token is not usable.
 func (s *Store) ResetPassword(tokenHash, now, passwordHash string) (int64, error) {
