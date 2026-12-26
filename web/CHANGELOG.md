@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.3](https://github.com/efiten/core-hunter/compare/web-v1.29.2...web-v1.29.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **web:** load no analytics on the password page ([#832](https://github.com/efiten/core-hunter/issues/832)) ([bcdc08a](https://github.com/efiten/core-hunter/commit/bcdc08a4e4d9bebe3e4db5226683711ce0e74a6e))
+
 ## [1.29.2](https://github.com/efiten/core-hunter/compare/web-v1.29.1...web-v1.29.2) (2026-12-24)
 
 
