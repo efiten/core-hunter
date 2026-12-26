@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { parseResetToken, validateNewPassword, buildResetBody } from './reset.js'
 
@@ -26,4 +27,11 @@ describe('buildResetBody', () => {
   it('builds the request body from a token and password', () => {
     expect(buildResetBody('abc123', 'longenoughpw')).toEqual({ token: 'abc123', new_password: 'longenoughpw' })
   })
+})
+
+// The address of this page holds the token of the mailed link, and a page-view
+// tracker sends and stores the whole address.
+it('reset.html names no other host', () => {
+  const html = readFileSync(new URL('./reset.html', import.meta.url), 'utf8')
+  expect(html).not.toMatch(/https?:\/\/|["']\/\/|_paq/)
 })
