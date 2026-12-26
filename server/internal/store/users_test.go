@@ -109,7 +109,13 @@ func TestSessions(t *testing.T) {
 	st, _ := Open(":memory:")
 	defer st.Close()
 	uid, _ := st.CreateUser("alice", "", "h", "hunter", "active")
-	st.CreateSession("th1", uid, true, "2026-08-01T00:00:00Z", "1.2.3.4")
+	if err := st.CreateSession("th0", uid, "another hash", true, "2026-08-01T00:00:00Z", ""); err != ErrPasswordChanged {
+		t.Fatalf("got %v, want ErrPasswordChanged", err)
+	}
+	if got, _ := st.SessionByTokenHash("th0"); got != nil {
+		t.Fatal("a refused session must not be stored")
+	}
+	st.CreateSession("th1", uid, "h", true, "2026-08-01T00:00:00Z", "1.2.3.4")
 	sess, _ := st.SessionByTokenHash("th1")
 	if sess == nil || sess.UserID != uid || !sess.Remember {
 		t.Fatalf("session lookup: %+v", sess)
@@ -290,5 +296,63 @@ func TestLinkCompanionAtTheMaximum(t *testing.T) {
 	}
 	if _, err := st.LinkCompanion(alice, "a99"); !errors.Is(err, ErrTooManyCompanions) {
 		t.Errorf("one more: %v", err)
+	}
+}
+
+// Every link mailed before a reset ends with it. Only the invite of an account
+// that is still pending stays: it is what activates the account.
+func TestResetPasswordEndsTheOtherLinks(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	const now, exp = "2026-07-10T00:00:00Z", "2026-08-01T00:00:00Z"
+	for _, c := range []struct {
+		status, use, other string
+		usable             bool
+	}{
+		{"active", "reset", "reset", false},
+		{"active", "reset", "set_password", false},
+		{"pending", "reset", "reset", false},
+		{"pending", "reset", "set_password", true},
+		{"pending", "set_password", "reset", false},
+		{"pending", "set_password", "set_password", false},
+	} {
+		name := c.status + " " + c.use + " " + c.other
+		uid, _ := st.CreateUser(name, "", "old", "hunter", c.status)
+		bob, _ := st.CreateUser("bob "+name, "", "old", "hunter", c.status)
+		st.CreateToken(name, uid, c.use, exp)
+		st.CreateToken("other "+name, uid, c.other, exp)
+		st.CreateToken("bob "+name, bob, c.other, exp)
+		if id, err := st.ResetPassword(name, now, "new"); err != nil || id != uid {
+			t.Fatalf("%s: %d, %v", name, id, err)
+		}
+		if ok, _ := st.TokenUsable("other "+name, now); ok != c.usable {
+			t.Errorf("%s: other link usable %v, want %v", name, ok, c.usable)
+		}
+		if ok, _ := st.TokenUsable("bob "+name, now); !ok {
+			t.Errorf("%s: someone else's link must stay", name)
+		}
+	}
+}
+
+// The links a reset ends still count for the limit on mail to the address.
+func TestResetPasswordKeepsTheMailLimit(t *testing.T) {
+	st, _ := Open(":memory:")
+	defer st.Close()
+	uid, _ := st.CreateUser("alice", "a@example.org", "old", "hunter", "active")
+	mail := func(token, expires, recentAfter string) bool {
+		ok, err := st.CreateMailToken(token, uid, "reset", "a@example.org", expires, recentAfter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !mail("first", "2026-07-10T02:00:00Z", "2026-07-10T01:45:00Z") || !mail("second", "2026-07-10T02:16:00Z", "2026-07-10T02:01:00Z") {
+		t.Fatal("two mails 16 minutes apart must both go out")
+	}
+	if id, err := st.ResetPassword("first", "2026-07-10T00:17:00Z", "new"); err != nil || id != uid {
+		t.Fatalf("reset: %d, %v", id, err)
+	}
+	if mail("third", "2026-07-10T02:18:00Z", "2026-07-10T02:03:00Z") {
+		t.Fatal("a third mail 2 minutes after the second must be refused")
 	}
 }
