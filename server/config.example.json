@@ -2,6 +2,7 @@
   "mqttUrl": "tcp://<broker-host>:1883",
   "mqttUsername": "core-hunter-ingestor",
   "mqttPassword": "<set me>",
+  "mqttClientId": "",
   "mqttTopic": "meshcore/hunter/+/packets",
   "dbPath": "/app/data/hunter.db",
   "httpAddr": ":8090",
@@ -14,6 +15,7 @@
       "url": "tcp://<dutchmeshcore-host>:1883",
       "username": "<read account>",
       "password": "<set me>",
+      "clientId": "",
       "topics": ["meshcore/hunter/+/wardriver/obs", "meshcore/wardriver/+/wardriver/obs"],
       "format": "wardrive"
     }

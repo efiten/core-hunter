@@ -47,13 +47,10 @@ func main() {
 		defer cs.Close()
 	}
 
-	opts := mqtt.NewClientOptions().
-		AddBroker(cfg.MQTTURL).
-		SetUsername(cfg.MQTTUsername).
-		SetPassword(cfg.MQTTPassword).
-		SetClientID("core-hunter-ingestor").
-		SetAutoReconnect(true).
-		SetCleanSession(false)
+	if cfg.MQTTClientID == config.DefaultClientID {
+		log.Printf("mqttClientId is not set: the MQTT session uses the public default id")
+	}
+	opts := siteOptions(cfg)
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		log.Printf("mqtt connection lost: %v", err)
 	})
@@ -140,6 +137,26 @@ func main() {
 	_ = st.Close()
 }
 
+func siteOptions(cfg config.Config) *mqtt.ClientOptions {
+	return mqtt.NewClientOptions().
+		AddBroker(cfg.MQTTURL).
+		SetUsername(cfg.MQTTUsername).
+		SetPassword(cfg.MQTTPassword).
+		SetClientID(cfg.MQTTClientID).
+		SetAutoReconnect(true).
+		SetCleanSession(false)
+}
+
+func extraOptions(b config.Broker) *mqtt.ClientOptions {
+	return mqtt.NewClientOptions().
+		AddBroker(b.URL).
+		SetUsername(b.Username).
+		SetPassword(b.Password).
+		SetClientID(b.ClientID).
+		SetAutoReconnect(true).
+		SetCleanSession(false)
+}
+
 // newHandler wraps the routes in what every request passes: the client address
 // first, because the session layer and the rate limits use it.
 func newHandler(mux http.Handler, st *store.Store, cfg config.Config) http.Handler {
@@ -180,13 +197,7 @@ func seedAdmin(st *store.Store, username string) {
 // only at DEBUG, so a wrong password would be silent. Once connected,
 // AutoReconnect takes over.
 func connectExtraBroker(b config.Broker, st *store.Store) mqtt.Client {
-	opts := mqtt.NewClientOptions().
-		AddBroker(b.URL).
-		SetUsername(b.Username).
-		SetPassword(b.Password).
-		SetClientID("core-hunter-ingestor-" + b.ID).
-		SetAutoReconnect(true).
-		SetCleanSession(false)
+	opts := extraOptions(b)
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		log.Printf("mqtt connection lost on %s: %v", b.ID, err)
 	})

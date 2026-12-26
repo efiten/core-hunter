@@ -10,10 +10,18 @@ import (
 	"github.com/efiten/core-hunter/server/internal/store"
 )
 
+// DefaultClientID is the MQTT client id of an install that sets none. It is
+// public: see Config.MQTTClientID.
+const DefaultClientID = "core-hunter-ingestor"
+
 type Config struct {
 	MQTTURL      string `json:"mqttUrl"`
 	MQTTUsername string `json:"mqttUsername"`
 	MQTTPassword string `json:"mqttPassword"`
+	// MQTTClientID names our session on the broker. The session is persistent
+	// and belongs to whoever presents this id: set it to a random string and
+	// keep it secret.
+	MQTTClientID string `json:"mqttClientId"`
 	// MQTTTopic narrows what is read; a topic of another shape than
 	// meshcore/hunter/<pubkey>/packets is dead-lettered.
 	MQTTTopic string `json:"mqttTopic"`
@@ -65,10 +73,13 @@ type Config struct {
 // Broker is one extra MQTT broker. ID names it in logs and is stored as the
 // source of every reception read from it.
 type Broker struct {
-	ID       string   `json:"id"`
-	URL      string   `json:"url"`
-	Username string   `json:"username"`
-	Password string   `json:"password"`
+	ID       string `json:"id"`
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	// ClientID is as Config.MQTTClientID, for this broker. Use another value
+	// than there: this broker's operator can read it.
+	ClientID string   `json:"clientId"`
 	Topics   []string `json:"topics"`
 	Format   string   `json:"format"`
 }
@@ -82,6 +93,14 @@ func Load(path string) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
+	if c.MQTTClientID == "" {
+		c.MQTTClientID = DefaultClientID
+	}
+	for i := range c.ExtraBrokers {
+		if b := &c.ExtraBrokers[i]; b.ClientID == "" {
+			b.ClientID = DefaultClientID + "-" + b.ID
+		}
+	}
 	if c.MQTTTopic == "" {
 		c.MQTTTopic = "meshcore/hunter/+/packets"
 	}
@@ -91,13 +110,13 @@ func Load(path string) (Config, error) {
 	if c.HTTPAddr == "" {
 		c.HTTPAddr = ":8090"
 	}
-	if err := checkExtraBrokers(c.ExtraBrokers); err != nil {
+	if err := checkExtraBrokers(c.ExtraBrokers, c.MQTTClientID); err != nil {
 		return c, err
 	}
 	return c, nil
 }
 
-func checkExtraBrokers(bs []Broker) error {
+func checkExtraBrokers(bs []Broker, siteClientID string) error {
 	seen := map[string]bool{}
 	for i, b := range bs {
 		bad := func(reason string) error {
@@ -114,6 +133,8 @@ func checkExtraBrokers(bs []Broker) error {
 			return bad(`format must be "wardrive"`)
 		case b.URL == "":
 			return bad("url is empty")
+		case b.ClientID == siteClientID:
+			return bad("clientId must differ from mqttClientId")
 		case len(b.Topics) == 0 || slices.Contains(b.Topics, ""):
 			return bad("topics must list at least one topic")
 		}

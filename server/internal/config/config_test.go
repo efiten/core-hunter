@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,45 @@ func TestLoadTrustedProxies(t *testing.T) {
 	os.WriteFile(path, []byte(`{"trustedProxies":["192.0.2.1"]}`), 0o600)
 	if _, err := Load(path); err == nil {
 		t.Fatal("an address without a prefix length must be refused")
+	}
+}
+
+func TestLoadClientIDs(t *testing.T) {
+	for _, c := range []struct{ name, body, wantSite, wantExtra string }{
+		{"set", `{"mqttClientId":"site-secret","extraBrokers":[{"id":"dmc","url":"tcp://x:1883","topics":["t"],"format":"wardrive","clientId":"dmc-secret"}]}`,
+			"site-secret", "dmc-secret"},
+		{"not set", `{"extraBrokers":[{"id":"dmc","url":"tcp://x:1883","topics":["t"],"format":"wardrive"}]}`,
+			"core-hunter-ingestor", "core-hunter-ingestor-dmc"},
+		{"an extra broker never gets the id of our own", `{"mqttClientId":"site-secret","extraBrokers":[{"id":"dmc","url":"tcp://x:1883","topics":["t"],"format":"wardrive"}]}`,
+			"site-secret", "core-hunter-ingestor-dmc"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "c.json")
+			if err := os.WriteFile(p, []byte(c.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MQTTClientID != c.wantSite || cfg.ExtraBrokers[0].ClientID != c.wantExtra {
+				t.Fatalf("got %q and %q, want %q and %q", cfg.MQTTClientID, cfg.ExtraBrokers[0].ClientID, c.wantSite, c.wantExtra)
+			}
+		})
+	}
+}
+
+func TestLoadRefusesOurClientIDOnAnExtraBroker(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	body := `{"mqttClientId":"site-secret","extraBrokers":[{"id":"dmc","url":"tcp://x:1883","topics":["t"],"format":"wardrive","clientId":"site-secret"}]}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "clientId") {
+		t.Fatalf("got %v, want an error about clientId", err)
+	}
+	if strings.Contains(err.Error(), "site-secret") {
+		t.Fatal("the error shows the id")
 	}
 }

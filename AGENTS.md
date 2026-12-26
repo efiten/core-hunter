@@ -819,10 +819,11 @@ token. The site configures DutchMeshCore this way: collector 1 under `hunter`, c
 ### Reading wardrive brokers (#735)
 
 `extraBrokers` in the ingestor's `config.json` lists other brokers (`id`, `url`, `username`,
-`password`, `topics`, `format`) whose `.../wardriver/obs` messages are read into `hunter_receptions`
-next to our own. Each entry gets its own MQTT client (`core-hunter-ingestor-<id>`), and a broker that
-is down at startup does not stop the ingestor. `format` can only be `"wardrive"`, and `id` must be
-unique and not `"site"`: `site` is the source of a reception from our own broker.
+`password`, `clientId`, `topics`, `format`) whose `.../wardriver/obs` messages are read into
+`hunter_receptions` next to our own. Each entry gets its own MQTT client (id `clientId`, default
+`core-hunter-ingestor-<id>`), and a broker that is down at startup does not stop the ingestor.
+`format` can only be `"wardrive"`, and `id` must be unique and not `"site"`: `site` is the source of a
+reception from our own broker.
 
 - The sender is read off `raw` alone by `meshpacket.Classify`. Its five rules need no channel keys
   and no app state, so `channel_name` and the `trace_reply`, `telemetry_reply` and `anon_reply`
@@ -861,5 +862,11 @@ unique and not `"site"`: `site` is the source of a reception from our own broker
 - The ingestor uses a **persistent MQTT session** (`CleanSession=false`) so the broker queues QoS 1
   messages during ingestor downtime. Together with the PWA's IndexedDB queue, this is the
   "no lost receptions" guarantee.
+  The session belongs to whoever presents its client id, so set `mqttClientId` to a random string and
+  keep it secret. Without it the id is the public `core-hunter-ingestor`, and the start logs a line.
+  Keep the id between restarts: a new id starts with an empty queue. To change it without loss, first
+  open a persistent session under the new id with the same subscription, and once the ingestor runs
+  on it, remove the old session by connecting once with the old id and `CleanSession=true`.
+  The same goes for `clientId` of an extra broker: its default is public too, and no line is logged.
 - Parse failures and insert failures in the ingestor divert to a `raw_messages` dead-letter table,
   which keeps the newest 10000 rows. Every message that is not stored leaves a log line.
