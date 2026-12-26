@@ -61,3 +61,16 @@ func TestHandlerUsesTrustedProxies(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// Both clients must present the configured id, and keep a persistent session:
+// that is what lets the broker queue receptions while the ingestor is down.
+func TestClientOptionsUseTheConfiguredID(t *testing.T) {
+	site := siteOptions(config.Config{MQTTURL: "tcp://x:1883", MQTTClientID: "site-secret"})
+	extra := extraOptions(config.Broker{ID: "dmc", URL: "tcp://y:1883", ClientID: "dmc-secret"})
+	if site.ClientID != "site-secret" || extra.ClientID != "dmc-secret" {
+		t.Fatalf("got %q and %q", site.ClientID, extra.ClientID)
+	}
+	if site.CleanSession || extra.CleanSession {
+		t.Fatal("the session must be persistent")
+	}
+}
